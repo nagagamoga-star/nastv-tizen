@@ -6,7 +6,8 @@
  * Why a server at all: a browser page cannot do SSDP (UDP) and cannot POST SOAP to a
  * DLNA server (no CORS headers). This process does discovery, Browse and DIDL parsing
  * on the LAN and hands the page clean JSON. It also relays remote-control commands from
- * the phone page to the TV page (player.html) over Server-Sent Events.
+ * the phone page to the TV page (player.html) over Server-Sent Events. It also lists a
+ * read-only file share (a mounted folder or WebDAV); see share.js.
  *
  * LAN use only. There is no login. Do not expose this port to the internet.
  */
@@ -15,10 +16,11 @@ const dgram = require('dgram');
 const os = require('os');
 const fs = require('fs');
 const path = require('path');
+const { assertLan } = require('./lan.js');
+const { loadShareConfig, createShare, safeShareError } = require('./share.js');
 
 const PORT = Number(process.env.PORT) || 8080;
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const ALLOW_LOOPBACK = process.env.NASTV_ALLOW_LOOPBACK === '1'; // tests only
 const DESC_PATHS = ['/dev0/desc.xml', '/rootDesc.xml', '/DeviceDescription.xml', '/description.xml',
   '/desc.xml', '/upnpdevicedesc.xml', '/'];
 
@@ -44,20 +46,6 @@ function attrs(s) {
   let m;
   while ((m = re.exec(s || ''))) o[m[1]] = unesc(m[3]);
   return o;
-}
-
-// Only fetch from private LAN IPv4 literals. Stops this server being used as an open proxy.
-function assertLan(urlStr) {
-  let u;
-  try { u = new URL(urlStr); } catch (e) { throw new Error('bad url'); }
-  if (u.protocol !== 'http:') throw new Error('only http is allowed');
-  const m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(u.hostname);
-  if (!m) throw new Error('only IPv4 LAN addresses are allowed');
-  const a = +m[1], b = +m[2];
-  const ok = a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) ||
-    (a === 169 && b === 254) || (ALLOW_LOOPBACK && a === 127);
-  if (!ok) throw new Error('address is not on a private network');
-  return u;
 }
 
 async function getText(url, ms) {
@@ -301,7 +289,35 @@ async function handleApi(req, res, u) {
     res.writeHead(200, { 'Content-Type': 'text/vtt; charset=utf-8', 'Cache-Control': 'no-store' });
     return res.end(srtToVtt(txt));
   }
+  if (u.pathname === '/api/files' || u.pathname === '/api/files/raw') return handleFiles(req, res, u);
   return json(res, 404, { error: 'not found' });
+}
+
+// Read-only file share. Settings are loaded per request and are not logged or returned.
+async function handleFiles(req, res, u) {
+  if (req.method !== 'GET') return json(res, 405, { error: 'read only' });
+  try {
+    const share = createShare(loadShareConfig());
+    if (u.pathname === '/api/files/raw') {
+      if (!share.configured) return json(res, 404, { error: 'file share is not configured' });
+      const img = await share.readImage(u.searchParams.get('path') || '');
+      const name = String(img.name || 'image').replace(/["\r\n]/g, '');
+      res.writeHead(200, {
+        'Content-Type': img.mime,
+        'Content-Length': img.data.length,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Disposition': 'inline; filename="' + name + '"',
+      });
+      return res.end(img.data);
+    }
+    const sort = u.searchParams.get('sort') || 'name';
+    const descRaw = u.searchParams.get('desc');
+    const desc = descRaw == null || descRaw === '' ? undefined : (descRaw === '1' || descRaw === 'true');
+    return json(res, 200, await share.list(u.searchParams.get('path') || '', sort, desc));
+  } catch (e) {
+    return json(res, 400, { error: safeShareError(e) });
+  }
 }
 
 function serveStatic(req, res, u) {

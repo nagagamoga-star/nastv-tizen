@@ -1,0 +1,2 @@
+# Local NAS share settings. Never commit an address or a login.
+web/share.settings.json

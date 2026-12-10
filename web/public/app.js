@@ -6,6 +6,8 @@
   function saveCfg() { try { localStorage.setItem('nastv.web', JSON.stringify(cfg)); } catch (e) { /* ignore */ } }
 
   var stack = [];
+  var mode = 'dlna';
+  var fileSort = { key: 'name', desc: false };
   var tvOnline = false;
   var nowUrl = '';
   var status = { pos: 0, dur: 0, paused: true, title: '', ended: false, error: '' };
@@ -18,8 +20,13 @@
   }
   function fmtSize(b) {
     if (!b) return '';
-    return b > 1e9 ? (b / 1e9).toFixed(1) + ' GB' : Math.round(b / 1e6) + ' MB';
+    if (b >= 1e9) return (b / 1e9).toFixed(1) + ' GB';
+    if (b >= 1e6) return (b >= 1e7 ? Math.round(b / 1e6) : (b / 1e6).toFixed(1)) + ' MB';
+    if (b >= 1e3) return Math.round(b / 1e3) + ' KB';
+    return b + ' B';
   }
+  function joinRel(dir, name) { return dir ? dir + '/' + name : name; }
+  function pad2(n) { n = String(n); return n.length < 2 ? '0' + n : n; }
   function api(url, opts) {
     return fetch(url, opts).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) {
@@ -70,10 +77,144 @@
     })();
   }
 
+  /* ---- file share (read only) ---- */
+  function markMode() {
+    $('btnFiles').className = mode === 'files' ? 'on' : '';
+    $('btnServers').className = mode === 'dlna' ? 'on' : '';
+  }
+  function markSort() {
+    Array.prototype.forEach.call(document.querySelectorAll('#fileSort button'), function (b) {
+      b.className = b.getAttribute('data-s') === fileSort.key ? 'on' : '';
+    });
+  }
+  function fileBlurb(it) {
+    var bits = [it.name];
+    if (it.info && it.info.title) bits.push(it.info.title);
+    if (it.info && it.info.season != null && it.info.episode != null) {
+      bits.push('S' + pad2(it.info.season) + 'E' + pad2(it.info.episode));
+    }
+    if (it.subs && it.subs.length) bits.push('Subtitles: ' + it.subs.join(', '));
+    if (it.info && it.info.plot) bits.push(it.info.plot);
+    return bits.join(' — ');
+  }
+  function showFiles() {
+    mode = 'files';
+    $('servers').hidden = true;
+    $('seg').hidden = true;
+    $('fileSort').hidden = false;
+    var v = $('lv');
+    v.pause();
+    v.removeAttribute('src');
+    v.load();
+    $('local').hidden = true;
+    markMode();
+    markSort();
+    stack = [{ path: '', title: 'Files' }];
+    renderRemote();
+    load();
+  }
+  function showDlna() {
+    mode = 'dlna';
+    $('fileSort').hidden = true;
+    $('folderBanner').hidden = true;
+    $('folderBanner').textContent = '';
+    markMode();
+    renderRemote();
+    if (cfg.server) {
+      $('servers').hidden = true;
+      stack = [{ id: '0', title: cfg.server.name }];
+      load();
+    } else {
+      stack = [];
+      $('crumb').hidden = true;
+      $('seg').hidden = true;
+      $('list').textContent = '';
+      $('servers').hidden = false;
+      scan();
+    }
+  }
+  function loadFiles() {
+    var cur = stack[stack.length - 1];
+    $('crumb').hidden = false;
+    $('seg').hidden = true;
+    $('fileSort').hidden = false;
+    $('path').textContent = stack.map(function (s) { return s.title; }).join(' / ');
+    $('btnBack').disabled = stack.length < 2;
+    $('list').textContent = '';
+    $('folderBanner').hidden = true;
+    $('folderBanner').textContent = '';
+    msg('Loading...');
+    var q = '/api/files?path=' + encodeURIComponent(cur.path || '') + '&sort=' + encodeURIComponent(fileSort.key) +
+      '&desc=' + (fileSort.desc ? '1' : '0');
+    api(q).then(function (j) {
+      if (!j.configured) {
+        msg(j.error || 'The file share is not configured on this server.');
+        return;
+      }
+      msg(j.items && j.items.length ? '' : 'This folder is empty.');
+      if ((j.info && j.info.title) || j.poster) {
+        $('folderBanner').hidden = false;
+        if (j.poster) {
+          var img = document.createElement('img');
+          img.alt = '';
+          img.src = '/api/files/raw?path=' + encodeURIComponent(joinRel(cur.path, j.poster));
+          img.onerror = function () { img.remove(); };
+          $('folderBanner').appendChild(img);
+        }
+        if (j.info && j.info.title) {
+          var label = document.createElement('span');
+          label.textContent = j.info.title;
+          $('folderBanner').appendChild(label);
+        }
+      }
+      var ul = $('list');
+      (j.items || []).forEach(function (it) {
+        var li = document.createElement('li');
+        if (it.type === 'dir') li.className = 'dir';
+        if (it.poster) {
+          var p = document.createElement('img');
+          p.className = 'poster';
+          p.alt = '';
+          p.src = '/api/files/raw?path=' + encodeURIComponent(joinRel(cur.path, it.poster));
+          p.onerror = function () { p.remove(); };
+          li.appendChild(p);
+        }
+        var t = document.createElement('span');
+        t.className = 't';
+        t.textContent = it.name;
+        li.appendChild(t);
+        var meta = [];
+        if (it.info && it.info.season != null && it.info.episode != null) {
+          meta.push('S' + pad2(it.info.season) + 'E' + pad2(it.info.episode));
+        }
+        if (it.subs && it.subs.length) meta.push('SRT');
+        if (it.type !== 'dir' && it.size) meta.push(fmtSize(it.size));
+        if (meta.length) {
+          var m = document.createElement('span');
+          m.className = 'm';
+          m.textContent = meta.join('  ');
+          li.appendChild(m);
+        }
+        li.onclick = function () {
+          if (it.type === 'dir') {
+            stack.push({ path: joinRel(cur.path, it.name), title: it.name });
+            load();
+          } else {
+            msg(fileBlurb(it));
+          }
+        };
+        ul.appendChild(li);
+      });
+    }).catch(function (e) { msg(e.message || 'Could not open the folder.'); });
+  }
+
   /* ---- browse ---- */
   function load() {
+    if (mode === 'files') { loadFiles(); return; }
     var cur = stack[stack.length - 1];
     $('crumb').hidden = false; $('seg').hidden = false;
+    $('fileSort').hidden = true;
+    $('folderBanner').hidden = true;
     $('path').textContent = stack.map(function (s) { return s.title; }).join(' / ');
     $('btnBack').disabled = stack.length < 2;
     $('list').textContent = '';
@@ -140,6 +281,11 @@
   function renderRemote() {
     $('tvchip').textContent = tvOnline ? 'TV connected' : 'TV offline';
     $('tvchip').className = 'chip ' + (tvOnline ? 'on' : 'off');
+    if (mode === 'files') {
+      $('remote').hidden = true;
+      document.body.style.paddingBottom = '20px';
+      return;
+    }
     var show = cfg.target === 'tv' && tvOnline && (status.title || status.dur);
     $('remote').hidden = !show;
     document.body.style.paddingBottom = show ? '170px' : '20px';
@@ -172,7 +318,21 @@
     });
     renderRemote();
   }
-  $('btnServers').onclick = function () { $('servers').hidden = !$('servers').hidden; if (!$('servers').hidden) scan(); };
+  $('btnFiles').onclick = showFiles;
+  $('btnServers').onclick = function () {
+    if (mode !== 'dlna') { showDlna(); return; }
+    $('servers').hidden = !$('servers').hidden;
+    if (!$('servers').hidden) scan();
+  };
+  Array.prototype.forEach.call(document.querySelectorAll('#fileSort button'), function (b) {
+    b.onclick = function () {
+      var key = b.getAttribute('data-s');
+      if (fileSort.key === key) fileSort.desc = !fileSort.desc;
+      else { fileSort.key = key; fileSort.desc = key !== 'name'; }
+      markSort();
+      if (mode === 'files') load();
+    };
+  });
   $('btnScan').onclick = scan;
   $('manual').onsubmit = function (e) {
     e.preventDefault();
@@ -198,6 +358,7 @@
   $('rseek').oninput = function () { seeking = true; };
 
   setTarget(cfg.target);
+  markMode();
   connectEvents();
   if (cfg.server) { stack = [{ id: '0', title: cfg.server.name }]; load(); } else { $('servers').hidden = false; scan(); }
 })();

@@ -1,11 +1,11 @@
 # NasTV for Samsung Tizen
 
-Browse the Buffalo NAS DLNA media server from the TV remote and play files on the TV itself.
+Browse a home NAS DLNA media server from the TV remote and play files on the TV itself.
 The TV's own player (AVPlay) pulls the video straight from the NAS. No phone, no PC, no transcoding.
 
 ## Status
 - Tested: the browse/navigation/play logic against a mock UPnP server (folders, back, file list, video filter, subtitle link pick-up).
-- NOT tested: on a real Samsung TV, on the Buffalo LS210D, AVPlay codec support, subtitles, install.
+- NOT tested: on a real Samsung TV, on a home NAS, AVPlay codec support, subtitles, install.
 - Not signed. A Tizen TV needs a Samsung certificate tied to the TV before it will install.
 
 ## Install (try in this order)
@@ -16,12 +16,12 @@ The TV's own player (AVPlay) pulls the video straight from the NAS. No phone, no
 4. Smart Monitors: sideloading is unverified. Check that Developer Mode opens on your unit first.
 
 ## Use
-- Enter the NAS IP. DLNA port defaults to 9000 (a guess for Buffalo's server; change it if connecting fails).
+- Enter the NAS IP. DLNA port defaults to 9000 (a common default; change it if connecting fails).
 - Leave "Description path" blank to auto-detect. If auto-detect fails, open http://NAS-IP:PORT/ in a PC browser and note the XML description path.
 - Remote: Up/Down move, OK opens or plays, Back goes up. While playing: OK = pause/play, Left = back 10 s, Right = forward 30 s, Back/Stop = stop. Playback position is remembered per file.
 
 ## Limits
-- Browsing uses the NAS's DLNA server, which may hide .mkv or subtitle files (Buffalo's list omits them). If MKVs are missing, the NAS DLNA server is the cause.
+- Browsing uses the NAS's DLNA server, which may hide .mkv or subtitle files (some NAS DLNA servers omit them). If MKVs are missing, the NAS DLNA server is the cause.
 - Discovery is manual (IP entry). JavaScript on a TV cannot send the UDP discovery packets.
 - Formats are whatever the TV's player supports. Recent Samsung models dropped DTS audio.
 

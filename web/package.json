@@ -1,7 +1,7 @@
 {
   "name": "nastv-web",
   "version": "0.2.0",
-  "description": "Browse a NAS DLNA/UPnP media server from your phone and play on a TV browser or locally. No dependencies.",
+  "description": "Browse a NAS from your phone: DLNA, plus a read-only file share. No dependencies.",
   "license": "MIT",
   "private": true,
   "main": "server.js",

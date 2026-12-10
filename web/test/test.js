@@ -4,6 +4,7 @@ process.env.NASTV_ALLOW_LOOPBACK = '1';
 const assert = require('assert');
 const http = require('http');
 const { server, parseDidl, srtToVtt } = require('../server.js');
+const { runShareTests, runShareHttp } = require('./share.test.js');
 
 function esc(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
 
@@ -26,7 +27,7 @@ function startNas() {
       const port = s.address().port;
       if (req.url === '/dev0/desc.xml') {
         res.writeHead(200, { 'Content-Type': 'text/xml' });
-        return res.end('<?xml version="1.0"?><root><device><friendlyName>Mock LinkStation</friendlyName><serviceList><service>' +
+        return res.end('<?xml version="1.0"?><root><device><friendlyName>Mock NAS</friendlyName><serviceList><service>' +
           '<serviceType>urn:schemas-upnp-org:service:ContentDirectory:1</serviceType><controlURL>/ctl/CD</controlURL></service></serviceList></device></root>');
       }
       if (req.url === '/ctl/CD' && req.method === 'POST') {
@@ -81,6 +82,8 @@ function sseReader(url) {
 }
 
 (async () => {
+  await runShareTests();
+
   // unit: parser and subtitle conversion
   const items = parseDidl(ROOT.split('__NAS__').join('1'));
   assert.deepStrictEqual(items.map((i) => i.type + ':' + i.title), ['dir:Movies & Shows', 'video:Zebra.mkv', 'audio:Song.mp3']);
@@ -97,7 +100,7 @@ function sseReader(url) {
   // probe + browse
   const pr = await j('/api/probe?host=127.0.0.1&port=' + nas.address().port);
   assert.strictEqual(pr.status, 200);
-  assert.strictEqual(pr.body.server.name, 'Mock LinkStation');
+  assert.strictEqual(pr.body.server.name, 'Mock NAS');
   const s = pr.body.server;
   const q = '&ctl=' + encodeURIComponent(s.ctl) + '&st=' + encodeURIComponent(s.st);
   const root = await j('/api/browse?id=0' + q);
@@ -137,6 +140,8 @@ function sseReader(url) {
   player.close();
   await ctrl.wait((e) => e.event === 'status' && e.data.online === false);
   ctrl.close();
+
+  await runShareHttp(base);
 
   console.log('ALL WEB TESTS PASSED');
   process.exit(0);

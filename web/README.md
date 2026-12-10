@@ -10,10 +10,12 @@ cd web
 node server.js
 ```
 It prints two addresses.
-- **Phone:** open the first one. Tap Servers, then Scan network (or enter the NAS IP). Browse and tap a file.
+- **Phone:** open the first one. Tap Servers, then Scan network (or enter the NAS IP). Browse and tap a file. Or tap Files and choose a video from the share.
 - **TV:** open the second one (`/tv`) in the Samsung TV's web browser once. Leave it open. The phone page shows "TV connected".
 
-"Play on TV" sends the file's NAS address to the TV page, which plays it directly from the NAS. The phone is only the controller (play/pause, +/-seek, volume, stop). "Play here" plays in the phone's own browser.
+DLNA "Play on TV" sends the file's NAS address to the TV page, which plays it directly from the NAS. "Play here" plays a DLNA item in the phone's own browser.
+
+Files "Play on TV" is different. The phone sends an opaque id. The TV browser requests `/api/media/<id>` from this server and plays that. The phone does not download or play the file, including when the TV page is closed. Details, format limits, and the manual TV checklist are in [docs/PLAYBACK.md](../docs/PLAYBACK.md).
 
 ## Notes
 - Subtitles: `.srt` only, converted to WebVTT by the server.
@@ -35,9 +37,11 @@ The share is not configured in the page. On the computer that runs the server, e
 
 The address and the login are never printed in the page or the server log. WebDAV is plain HTTP PROPFIND and GET, so no extra package is required. In-process SMB is not built in, because that would need a library; mount the share and set `path` instead.
 
-Each folder sorts by name (episode 2 before episode 10), date, or size. An `.srt` beside a video is matched by filename. A `.nfo` or `.json` sidecar, and image files such as `poster.jpg` or `Episode 2.jpg`, supply the title, poster, and episode details. Nothing is downloaded from the internet.
+Each folder sorts by name (episode 2 before episode 10), date, or size. An `.srt` beside a video is matched by filename and, for Files playback, converted to WebVTT for the TV. A `.nfo` or `.json` sidecar, and image files such as `poster.jpg` or `Episode 2.jpg`, supply the title, poster, and episode details. Nothing is downloaded from the internet.
+
+The media address the TV requests is `/api/media/<id>`. The id is not a filesystem path or a WebDAV URL. Range requests are answered with `206`, and an unsatisfiable range with `416`. The file is streamed, not loaded into one buffer.
 
 ## Known weak points
-- [Guessing] The Samsung TV browser may refuse some codecs or containers (MKV, HEVC, DTS audio). The TV page shows the error on screen and on the phone. If it happens, the file is not playable in that browser and the Tizen app (AVPlay) or Android app is the alternative.
-- [Guessing] The TV browser may block autoplay with sound the first time. The TV page then shows "Press OK to start playback".
-- Discovery needs UDP multicast to work between the server and the NAS. On a wired Pi next to the NAS this is normally fine. If Scan finds nothing, enter the NAS IP.
+- MP4 with H.264 and AAC is the baseline. MKV, HEVC, DTS, and external subtitles showing on the TV are unverified. Samsung's 2025 and 2026 specifications say DTS is not supported. The TV page shows a format or decode error, and the phone does not play the file instead. Sources and the manual checklist are in [docs/PLAYBACK.md](../docs/PLAYBACK.md).
+- The TV browser may block autoplay with sound the first time. Samsung documents the `autoplay` attribute as supported, and the TV page still shows "Press OK to start playback" if `play()` is rejected. That prompt is on the TV.
+- Discovery needs UDP multicast to work between the server and the NAS. On a wired computer next to the NAS this is normally fine. If Scan finds nothing, enter the NAS IP, for example `192.168.1.10`.

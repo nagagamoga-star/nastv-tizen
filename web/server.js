@@ -7,7 +7,9 @@
  * DLNA server (no CORS headers). This process does discovery, Browse and DIDL parsing
  * on the LAN and hands the page clean JSON. It also relays remote-control commands from
  * the phone page to the TV page (player.html) over Server-Sent Events. It also lists a
- * read-only file share (a mounted folder or WebDAV); see share.js.
+ * read-only file share (a mounted folder or WebDAV); see share.js. For Files
+ * playback it also streams the chosen video to the TV page. The phone only
+ * sends an opaque id. See media.js.
  *
  * LAN use only. There is no login. Do not expose this port to the internet.
  */
@@ -18,6 +20,7 @@ const fs = require('fs');
 const path = require('path');
 const { assertLan } = require('./lan.js');
 const { loadShareConfig, createShare, safeShareError } = require('./share.js');
+const { handleMedia, buildFilesCommand } = require('./media.js');
 
 const PORT = Number(process.env.PORT) || 8080;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -269,6 +272,19 @@ async function handleApi(req, res, u) {
     const ok = ['load', 'pause', 'resume', 'toggle', 'seek', 'seekto', 'stop', 'volume'].includes(b.cmd);
     if (!ok) return json(res, 400, { error: 'unknown cmd' });
     if (b.cmd === 'load') {
+      if (b.source != null && b.source !== '') {
+        if (b.source !== 'files') return json(res, 400, { error: 'invalid playback request' });
+        let cmd;
+        try { cmd = await buildFilesCommand(b); } catch (e) {
+          const msg = safeShareError(e);
+          const code = msg === 'file not found' || msg === 'file share is not configured' ? 404
+            : msg === 'unsupported media type' ? 415 : 400;
+          return json(res, code, { error: msg });
+        }
+        playerStatus = { ...playerStatus, title: cmd.title, pos: 0, dur: 0, paused: false, ended: false, error: '' };
+        broadcast('cmd', cmd, 'player');
+        return json(res, 200, { ok: true, playerOnline: playerOnline() });
+      }
       assertLan(b.url);
       if (b.sub) assertLan(b.sub);
       playerStatus = { ...playerStatus, title: String(b.title || ''), pos: 0, dur: 0, paused: false, ended: false, error: '' };
@@ -290,6 +306,7 @@ async function handleApi(req, res, u) {
     return res.end(srtToVtt(txt));
   }
   if (u.pathname === '/api/files' || u.pathname === '/api/files/raw') return handleFiles(req, res, u);
+  if (u.pathname.startsWith('/api/media/')) return handleMedia(req, res, u, srtToVtt);
   return json(res, 404, { error: 'not found' });
 }
 

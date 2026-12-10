@@ -22,18 +22,45 @@
     if (p && p.catch) p.catch(function () { tap.style.display = 'block'; });
   }
 
+  function directUrl(u) {
+    return typeof u === 'string' && /^\/api\/media\/[A-Za-z0-9_-]+$/.test(u);
+  }
+  function directSub(u) {
+    return typeof u === 'string' && /^\/api\/media\/[A-Za-z0-9_-]+\/sub(?:\/\d+)?$/.test(u);
+  }
+  function addTrack(src, label, on) {
+    var tr = document.createElement('track');
+    tr.kind = 'subtitles';
+    tr.label = label || 'Subtitles';
+    tr.srclang = 'en';
+    tr.default = !!on;
+    tr.src = src;
+    v.appendChild(tr);
+  }
+  function rejectLoad(reason) {
+    lastError = reason;
+    v.removeAttribute('src');
+    v.load();
+    info.style.display = 'flex';
+    document.getElementById('line1').textContent = 'Cannot play this file: ' + lastError;
+    report();
+  }
   function load(c) {
     lastError = '';
     title = c.title || '';
     startAt = Number(c.start) || 0;
     tap.style.display = 'none';
     while (v.firstChild) v.removeChild(v.firstChild);
-    v.src = c.url;
-    if (c.sub) {
-      var tr = document.createElement('track');
-      tr.kind = 'subtitles'; tr.label = 'Subtitles'; tr.srclang = 'en'; tr.default = true;
-      tr.src = '/api/sub?u=' + encodeURIComponent(c.sub);
-      v.appendChild(tr);
+    if (c.subMode === 'direct') {
+      if (!directUrl(c.url)) return rejectLoad('rejected playback address');
+      v.src = c.url;
+      var list = c.subs && c.subs.length ? c.subs : (c.sub ? [{ url: c.sub, label: 'Subtitles' }] : []);
+      list.forEach(function (s, i) {
+        if (directSub(s.url)) addTrack(s.url, s.label, i === 0);
+      });
+    } else {
+      v.src = c.url;
+      if (c.sub) addTrack('/api/sub?u=' + encodeURIComponent(c.sub), 'Subtitles', true);
     }
     info.style.display = 'none';
     tryPlay();
@@ -62,10 +89,12 @@
   }
 
   v.addEventListener('loadedmetadata', function () {
-    if (startAt > 0 && startAt < v.duration - 5) v.currentTime = startAt;
+    if (startAt > 0 && startAt < (v.duration || 0) - 5) v.currentTime = startAt;
     startAt = 0;
+    if (v.textTracks && v.textTracks.length) v.textTracks[0].mode = 'showing';
+    report();
   });
-  ['play', 'pause', 'ended', 'seeked'].forEach(function (e) { v.addEventListener(e, function () { report(); }); });
+  ['play', 'pause', 'ended', 'seeked', 'durationchange'].forEach(function (e) { v.addEventListener(e, function () { report(); }); });
   v.addEventListener('error', function () {
     var codes = { 1: 'aborted', 2: 'network error', 3: 'decode error', 4: 'format or codec not supported by this TV browser' };
     lastError = codes[v.error && v.error.code] || 'playback error';

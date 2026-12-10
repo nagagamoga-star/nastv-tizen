@@ -11,12 +11,27 @@
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
+const { Readable } = require('stream');
 const { assertLan } = require('./lan.js');
+const { sealMediaId } = require('./mediaid.js');
 
 const TEXT_CAP = 256 * 1024;
 const IMAGE_CAP = 8 * 1024 * 1024;
 const PROPFIND_CAP = 2 * 1024 * 1024;
 const VIDEO_EXT = new Set(['mkv', 'mp4', 'avi', 'm4v', 'mov', 'webm', 'ts', 'm2ts', 'wmv', 'mpg', 'mpeg']);
+const VIDEO_MIME = {
+  mkv: 'video/x-matroska',
+  mp4: 'video/mp4',
+  m4v: 'video/mp4',
+  mov: 'video/quicktime',
+  webm: 'video/webm',
+  avi: 'video/x-msvideo',
+  ts: 'video/mp2t',
+  m2ts: 'video/mp2t',
+  wmv: 'video/x-ms-wmv',
+  mpg: 'video/mpeg',
+  mpeg: 'video/mpeg',
+};
 const AUDIO_EXT = new Set(['mp3', 'flac', 'm4a', 'aac', 'ogg', 'wav', 'opus']);
 const IMAGE_MIME = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif' };
 const FOLDER_POSTERS = ['poster.jpg', 'poster.png', 'folder.jpg', 'cover.jpg', 'cover.png', 'folder.png'];
@@ -35,6 +50,10 @@ const PUBLIC_ERRORS = new Set([
   'Could not read the file',
   'file share is not configured',
   'Share settings could not be read',
+  'invalid file identifier',
+  'invalid playback request',
+  'file not found',
+  'unsupported media type',
 ]);
 
 function safeShareError(e) {
@@ -343,15 +362,13 @@ async function fetchShare(cfg, rel, method, extra) {
   const u = assertLan(joinUrl(cfg.url, rel).href);
   const headers = Object.assign({}, extra && extra.headers);
   if (cfg.user) headers.Authorization = basicHeader(cfg.user, cfg.password);
+  const opts = { method, headers, redirect: 'manual' };
+  if (extra && extra.body != null) opts.body = extra.body;
+  if (extra && extra.signal) opts.signal = extra.signal;
+  else if (!extra || extra.timeout !== 0) opts.signal = AbortSignal.timeout(extra && extra.timeout || 10000);
   let r;
   try {
-    r = await fetch(u.href, {
-      method,
-      headers,
-      body: extra && extra.body,
-      redirect: 'manual',
-      signal: AbortSignal.timeout(extra && extra.timeout || 10000),
-    });
+    r = await fetch(u.href, opts);
   } catch (e) {
     throw new Error('Could not read the share');
   }
@@ -520,6 +537,130 @@ async function decorate(entries, readText, rel) {
   return { info: infoOrNull(info), poster, items };
 }
 
+function contentLengthOf(res) {
+  const len = res.headers.get('content-length');
+  if (len && /^\d+$/.test(len.trim())) return Number(len.trim());
+  return null;
+}
+
+function totalFromContentRange(header) {
+  const sized = /bytes\s+\d+-\d+\/(\d+)/i.exec(header || '');
+  if (sized) return Number(sized[1]);
+  const star = /bytes\s+\*\/(\d+)/i.exec(header || '');
+  return star ? Number(star[1]) : null;
+}
+
+async function cancelBody(res) {
+  try { if (res && res.body) await res.body.cancel(); } catch (e) { /* ignore */ }
+}
+
+function sliceReadable(source, skip, count) {
+  async function* gen() {
+    let skipped = 0;
+    let sent = 0;
+    try {
+      for await (const chunk of source) {
+        let buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        if (skipped < skip) {
+          const n = Math.min(buf.length, skip - skipped);
+          skipped += n;
+          buf = buf.subarray(n);
+          if (!buf.length) continue;
+        }
+        const room = count - sent;
+        if (room <= 0) break;
+        if (buf.length > room) buf = buf.subarray(0, room);
+        sent += buf.length;
+        yield buf;
+        if (sent >= count) break;
+      }
+    } catch (e) {
+      if (sent < count) throw new Error('Could not read the file');
+    } finally {
+      source.destroy();
+    }
+  }
+  return Readable.from(gen());
+}
+
+async function statFolderFile(root, rel) {
+  const rootReal = await realRoot(root);
+  const abs = lexicalInside(rootReal, rel);
+  let st;
+  try { st = await fsp.lstat(abs); } catch (e) {
+    throw new Error(e.code === 'ENOENT' ? 'file not found' : 'Could not read the file');
+  }
+  if (st.isSymbolicLink()) throw new Error('file not found');
+  let real;
+  try { real = await fsp.realpath(abs); } catch (e) { throw new Error('Could not read the file'); }
+  if (!insideRoot(rootReal, real)) throw new Error('path is outside the share');
+  let realStat;
+  try { realStat = await fsp.stat(real); } catch (e) { throw new Error('Could not read the file'); }
+  if (!realStat.isFile()) throw new Error('unsupported media type');
+  return { size: realStat.size, abs: real };
+}
+
+function openLocalStream(abs, start, end) {
+  const stream = fs.createReadStream(abs, { start, end });
+  return new Promise((resolve, reject) => {
+    const fail = () => reject(new Error('file not found'));
+    stream.once('open', () => {
+      stream.removeListener('error', fail);
+      resolve(stream);
+    });
+    stream.once('error', fail);
+  });
+}
+
+async function statWebdav(cfg, rel) {
+  try {
+    const { res } = await fetchShare(cfg, rel, 'HEAD', { timeout: 8000 });
+    const len = contentLengthOf(res);
+    const status = res.status;
+    await cancelBody(res);
+    if ((status === 200 || status === 204) && len != null) return len;
+    if (status === 404) throw new Error('file not found');
+  } catch (e) {
+    if (e.message !== 'Could not read the share') throw e;
+  }
+  const parent = path.posix.dirname(rel);
+  const parentRel = parent === '.' ? '' : parent;
+  const entries = await listWebdav(cfg, parentRel);
+  const name = path.posix.basename(rel);
+  const found = entries.find((e) => e.name === name && e.type === 'file');
+  if (!found) throw new Error('file not found');
+  if (found.size > 0) return found.size;
+  const { res } = await fetchShare(cfg, rel, 'GET', { headers: { Range: 'bytes=0-0' }, timeout: 8000 });
+  const total = totalFromContentRange(res.headers.get('content-range'));
+  const len = contentLengthOf(res);
+  const status = res.status;
+  await cancelBody(res);
+  if (status === 416 && total === 0) return 0;
+  if (status === 206 && total != null) return total;
+  if ((status === 200 || status === 204) && len != null) return len;
+  if (status === 404) throw new Error('file not found');
+  throw new Error('Could not read the file');
+}
+
+async function openWebdavStream(cfg, rel, start, end, signal) {
+  const { res } = await fetchShare(cfg, rel, 'GET', {
+    headers: { Range: 'bytes=' + start + '-' + end },
+    timeout: 0,
+    signal,
+  });
+  if (res.status === 404) {
+    await cancelBody(res);
+    throw new Error('file not found');
+  }
+  if ((res.status !== 200 && res.status !== 206) || !res.body) {
+    await cancelBody(res);
+    throw new Error('Could not read the file');
+  }
+  const node = Readable.fromWeb(res.body);
+  if (res.status === 206) return node;
+  return sliceReadable(node, start, end - start + 1);
+}
+
 function createShare(cfg) {
   const conf = cfg || {};
   const folder = !conf.invalid && conf.path ? conf.path : '';
@@ -541,6 +682,10 @@ function createShare(cfg) {
       const decorated = await decorate(entries, readText, safe);
       const key = sort === 'date' || sort === 'size' ? sort : 'name';
       const isDesc = desc == null ? key !== 'name' : !!desc;
+      const items = sortItems(decorated.items, key, isDesc);
+      for (const item of items) {
+        if (item.kind === 'video') item.id = sealMediaId(joinRel(safe, item.name));
+      }
       return {
         configured: true,
         path: safe,
@@ -548,8 +693,52 @@ function createShare(cfg) {
         desc: isDesc,
         info: decorated.info,
         poster: decorated.poster,
-        items: sortItems(decorated.items, key, isDesc),
+        items,
       };
+    },
+    async lookupVideo(rel) {
+      if (conf.invalid) throw new Error('Share settings could not be read');
+      if (!configured) throw new Error('file share is not configured');
+      const safe = resolveRel(rel);
+      const mime = VIDEO_MIME[extOf(safe)];
+      if (!mime) throw new Error('unsupported media type');
+      const size = folder ? (await statFolderFile(folder, safe)).size : await statWebdav(conf, safe);
+      const parent = path.posix.dirname(safe);
+      const parentRel = parent === '.' ? '' : parent;
+      const base = path.posix.basename(safe);
+      const entries = folder ? await listFolder(folder, parentRel) : await listWebdav(conf, parentRel);
+      const names = entries.map((e) => e.name);
+      if (!entries.some((e) => e.name === base && e.type === 'file')) throw new Error('file not found');
+      const subs = subsFor(base, names);
+      let title = base;
+      const meta = metaNameFor(base, names);
+      if (meta) {
+        const readText = (full) => (folder ? readTextFolder(folder, full) : readTextWebdav(conf, full));
+        const parsed = parseSidecar(meta, await readText(joinRel(parentRel, meta)).catch(() => ''));
+        if (parsed.title) title = parsed.title;
+      }
+      return { rel: safe, name: base, title, mime, size, subs };
+    },
+    async openVideo(rel, start, end, signal) {
+      if (conf.invalid) throw new Error('Share settings could not be read');
+      if (!configured) throw new Error('file share is not configured');
+      const safe = resolveRel(rel);
+      if (!VIDEO_MIME[extOf(safe)]) throw new Error('unsupported media type');
+      if (folder) {
+        const st = await statFolderFile(folder, safe);
+        return openLocalStream(st.abs, start, end);
+      }
+      return openWebdavStream(conf, safe, start, end, signal);
+    },
+    async readSubtitle(rel, index) {
+      const info = await this.lookupVideo(rel);
+      const n = index == null ? 0 : index;
+      if (!Number.isInteger(n) || n < 0 || n >= info.subs.length) throw new Error('file not found');
+      const parent = path.posix.dirname(info.rel);
+      const parentRel = parent === '.' ? '' : parent;
+      const full = joinRel(parentRel, info.subs[n]);
+      const text = folder ? await readTextFolder(folder, full) : await readTextWebdav(conf, full);
+      return text || '';
     },
     async readImage(rel) {
       if (!configured) throw new Error('file share is not configured');

@@ -24,6 +24,6 @@ An `.srt` file beside a video is matched by filename. Downloading subtitles from
 
 Titles, posters, and episode details are read from metadata files and artwork already stored beside the videos. There is no online scraping service unless one is chosen later.
 
-## 6. Later: streaming and casting
+## 6. Streaming to the TV browser
 
-Streaming will read the file from the share. Casting will send that file to a TV that acts as a DLNA player. That does not need a casting library.
+Files playback streams the chosen video from the share to the Samsung TV browser. The phone only sends the command. The design, the format limits, and the manual TV checklist are in [PLAYBACK.md](PLAYBACK.md). There is no transcoder. Handing a file to a TV that is itself a DLNA renderer is still not built, and it still would not need a casting library.

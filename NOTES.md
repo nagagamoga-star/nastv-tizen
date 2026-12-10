@@ -22,5 +22,5 @@ NasTV is a lean alternative to BubbleUPnP: a simple file explorer that can show 
 - `web/`, `android/`, and `tizen/` still browse through DLNA. Some NAS DLNA servers hide `.mkv` and subtitle files. Ports worth trying are 9000, 50001, and 8200.
 - `web/` also has a read-only file explorer. It reads a folder the computer has mounted, or a WebDAV collection if `url` is set and `path` is empty. See `web/README.md` and `docs/PLAN.md`.
 - Each folder can be sorted by name (natural episode order), date, or size. An `.srt` beside a video is matched by filename. Titles, posters, and episode details come from `.nfo` or `.json` sidecars and image files already in the folder.
-- Streaming from the share, casting, online subtitles, and online metadata scraping are not built.
-- Not tried on a real TV.
+- Files playback streams that video from the NasTV server to the `/tv` page. The phone is only the remote and does not play the file. See `docs/PLAYBACK.md`. DLNA browsing and DLNA "Play here" are unchanged. Casting to a DLNA renderer, online subtitles, and online metadata scraping are not built.
+- MP4 with H.264 and AAC is the baseline to try on the TV. MKV, HEVC, DTS, and whether external subtitles appear are unverified. DTS is unsupported on 2025 and 2026 Samsung TVs according to Samsung's own specification pages. Not tried on a real TV.

@@ -23,6 +23,10 @@ ul.plain { list-style: none; margin: 0; padding: 0; }
 .folder { display: flex; gap: 10px; align-items: center; padding: 0 14px 8px; }
 .folder img { width: 56px; height: 56px; object-fit: cover; border-radius: 6px; background: #111b30; }
 #list li.dir .t::before { content: "\25B8  "; color: #7aa2ff; }
+#list li.sel { background: #16223b; }
+#filePlay { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 0 14px 10px; }
+#filePlayName { flex: 1; font-weight: 600; min-width: 0; }
+#filePlayHint { flex: 1 0 100%; margin: 0; }
 nav { display: flex; align-items: center; gap: 10px; }
 #path { color: #8ea0c4; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .seg { display: flex; gap: 8px; padding: 0 14px 6px; }

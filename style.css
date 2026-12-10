@@ -1,0 +1,26 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: #101216; color: #e8eaed; font-family: Arial, Helvetica, sans-serif; }
+body.play { background: transparent; }
+#avplay { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+.screen { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; padding: 70px 120px; }
+.hidden { display: none !important; }
+body.play .screen { display: none; }
+h1 { font-size: 64px; margin: 0 0 10px; }
+.hint { font-size: 26px; color: #9aa0a6; margin: 0 0 40px; max-width: 1300px; }
+label { display: block; font-size: 28px; margin: 24px 0 8px; color: #bdc1c6; }
+input { width: 760px; font-size: 38px; padding: 14px 18px; background: #1c1f26; color: #fff; border: 3px solid #3c4048; border-radius: 10px; }
+input:focus, button:focus { outline: none; border-color: #4da3ff; box-shadow: 0 0 0 4px rgba(77,163,255,.45); }
+button { margin-top: 36px; font-size: 38px; padding: 16px 60px; background: #2b6cb0; color: #fff; border: 3px solid #2b6cb0; border-radius: 10px; }
+#msg { font-size: 28px; margin-top: 30px; color: #ffb4a9; min-height: 40px; }
+#crumb { font-size: 32px; color: #9aa0a6; margin-bottom: 20px; height: 44px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#list { height: 840px; overflow: hidden; }
+.row { height: 70px; line-height: 70px; padding: 0 24px; font-size: 38px; border-radius: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row.sel { background: #2b6cb0; color: #fff; }
+.row .meta { float: right; font-size: 28px; color: #c9d4e3; margin-left: 30px; }
+#footer { position: absolute; bottom: 30px; left: 120px; font-size: 26px; color: #7d838b; }
+#osd { position: absolute; left: 0; bottom: 0; width: 1920px; padding: 40px 100px 50px; background: linear-gradient(transparent, rgba(0,0,0,.85)); }
+#osd-title { font-size: 36px; margin-bottom: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#osd-bar { height: 10px; background: #444; border-radius: 5px; }
+#osd-fill { height: 10px; width: 0; background: #4da3ff; border-radius: 5px; }
+#osd-time { font-size: 28px; margin-top: 12px; color: #ccc; }
+#toast { position: absolute; top: 60px; right: 80px; max-width: 1200px; font-size: 32px; background: rgba(0,0,0,.8); padding: 16px 26px; border-radius: 10px; }

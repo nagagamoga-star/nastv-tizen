@@ -10,6 +10,7 @@
   var fileSort = { key: 'name', desc: false };
   var tvOnline = false;
   var nowUrl = '';
+  var selectedFile = null;
   var status = { pos: 0, dur: 0, paused: true, title: '', ended: false, error: '' };
 
   function msg(t) { $('msg').textContent = t || ''; }
@@ -97,16 +98,21 @@
     if (it.info && it.info.plot) bits.push(it.info.plot);
     return bits.join(' — ');
   }
-  function showFiles() {
-    mode = 'files';
-    $('servers').hidden = true;
-    $('seg').hidden = true;
-    $('fileSort').hidden = false;
+  function silenceLocal() {
     var v = $('lv');
     v.pause();
     v.removeAttribute('src');
+    while (v.firstChild) v.removeChild(v.firstChild);
     v.load();
     $('local').hidden = true;
+  }
+  function showFiles() {
+    mode = 'files';
+    selectedFile = null;
+    $('servers').hidden = true;
+    $('seg').hidden = true;
+    $('fileSort').hidden = false;
+    silenceLocal();
     markMode();
     markSort();
     stack = [{ path: '', title: 'Files' }];
@@ -115,6 +121,7 @@
   }
   function showDlna() {
     mode = 'dlna';
+    selectedFile = null;
     $('fileSort').hidden = true;
     $('folderBanner').hidden = true;
     $('folderBanner').textContent = '';
@@ -135,6 +142,8 @@
   }
   function loadFiles() {
     var cur = stack[stack.length - 1];
+    selectedFile = null;
+    renderFilePlay();
     $('crumb').hidden = false;
     $('seg').hidden = true;
     $('fileSort').hidden = false;
@@ -197,9 +206,18 @@
         }
         li.onclick = function () {
           if (it.type === 'dir') {
+            selectedFile = null;
             stack.push({ path: joinRel(cur.path, it.name), title: it.name });
             load();
+          } else if (it.kind === 'video' && it.id) {
+            Array.prototype.forEach.call(ul.children, function (el) { el.classList.remove('sel'); });
+            li.classList.add('sel');
+            selectedFile = { id: it.id, name: it.name, kind: it.kind, dir: cur.path || '', info: it.info || null };
+            msg('');
+            renderFilePlay();
           } else {
+            selectedFile = null;
+            renderFilePlay();
             msg(fileBlurb(it));
           }
         };
@@ -241,6 +259,7 @@
   }
 
   /* ---- play ---- */
+  // DLNA only. A Files video never reaches this function, and it never uses the phone as the screen.
   function savedPos(url) {
     try { return Number(localStorage.getItem('nastv.pos.' + url)) || 0; } catch (e) { return 0; }
   }
@@ -251,7 +270,27 @@
       else localStorage.setItem('nastv.pos.' + url, String(Math.floor(pos)));
     } catch (e) { /* ignore */ }
   }
+  function sendFileToTv() {
+    if (!selectedFile || !selectedFile.id) return;
+    silenceLocal();
+    if (!tvOnline) {
+      msg('No TV page is connected. Open ' + location.origin + '/tv in the TV browser. This phone will not play the file.');
+      return;
+    }
+    var key = 'files:' + joinRel(selectedFile.dir, selectedFile.name);
+    nowUrl = key;
+    msg('');
+    post('/api/cmd', { cmd: 'load', source: 'files', id: selectedFile.id, start: savedPos(key) })
+      .then(function (j) {
+        if (!j.playerOnline) {
+          nowUrl = '';
+          msg('The TV page is not open. Open ' + location.origin + '/tv in the TV browser. This phone will not play the file.');
+        }
+      })
+      .catch(function (e) { nowUrl = ''; msg(e.message || 'Could not reach the TV.'); });
+  }
   function play(it) {
+    if (mode === 'files' || !it.url) return;
     msg('');
     if (cfg.target === 'tv') {
       if (!tvOnline) { msg('No TV page is connected. Open ' + location.origin + '/tv in the TV browser, then tap the file again.'); return; }
@@ -278,15 +317,22 @@
   }
 
   /* ---- live status from the TV page ---- */
+  function renderFilePlay() {
+    var box = $('filePlay');
+    if (mode !== 'files' || !selectedFile || !selectedFile.id) { box.hidden = true; return; }
+    box.hidden = false;
+    $('filePlayName').textContent = selectedFile.info && selectedFile.info.title ? selectedFile.info.title : selectedFile.name;
+    $('filePlayHint').textContent = tvOnline
+      ? 'Plays in the TV browser. This phone only sends the command.'
+      : 'TV player is not open. Open ' + location.origin + '/tv on the TV. This phone will not play the file.';
+  }
   function renderRemote() {
     $('tvchip').textContent = tvOnline ? 'TV connected' : 'TV offline';
     $('tvchip').className = 'chip ' + (tvOnline ? 'on' : 'off');
-    if (mode === 'files') {
-      $('remote').hidden = true;
-      document.body.style.paddingBottom = '20px';
-      return;
-    }
-    var show = cfg.target === 'tv' && tvOnline && (status.title || status.dur);
+    renderFilePlay();
+    var show = mode === 'files'
+      ? tvOnline && !!(status.title || status.dur)
+      : cfg.target === 'tv' && tvOnline && !!(status.title || status.dur);
     $('remote').hidden = !show;
     document.body.style.paddingBottom = show ? '170px' : '20px';
     if (!show) return;
@@ -301,13 +347,19 @@
     var es = new EventSource('/api/events?role=controller');
     es.addEventListener('status', function (ev) {
       var d = JSON.parse(ev.data);
+      var was = tvOnline;
       tvOnline = !!d.online;
       status = d;
+      if (mode === 'files' && was && !tvOnline) msg('TV player disconnected. This phone will not play the file.');
       if (nowUrl) storePos(nowUrl, d.pos, d.dur);
       if (d.ended && nowUrl) { try { localStorage.removeItem('nastv.pos.' + nowUrl); } catch (e) { /* ignore */ } }
       renderRemote();
     });
-    es.onerror = function () { tvOnline = false; renderRemote(); };
+    es.onerror = function () {
+      if (tvOnline && mode === 'files') msg('TV player disconnected. This phone will not play the file.');
+      tvOnline = false;
+      renderRemote();
+    };
   }
 
   /* ---- wiring ---- */
@@ -319,6 +371,7 @@
     renderRemote();
   }
   $('btnFiles').onclick = showFiles;
+  $('btnPlayTv').onclick = sendFileToTv;
   $('btnServers').onclick = function () {
     if (mode !== 'dlna') { showDlna(); return; }
     $('servers').hidden = !$('servers').hidden;

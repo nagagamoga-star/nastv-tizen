@@ -4,13 +4,13 @@ Browse a home NAS and play its video and audio, with one small app per platform.
 
 | Folder | What it is | Plays on | Status |
 |---|---|---|---|
-| [`web/`](web) | Node server, phone page, TV page, and a read-only file explorer | Any browser: the TV's browser (phone as remote) or the phone itself | Server, relay, and file explorer tested without a real NAS. Not tried on a real TV or a home NAS. |
+| [`web/`](web) | Node server, phone page, TV page, a read-only file explorer, and Files playback on the TV | The TV browser plays. The phone is the remote. DLNA can still play on the phone. | Server, relay, file explorer, and Files streaming tested without a real NAS or TV. Not tried on a real TV or a home NAS. |
 | [`android/`](android) | Native Android app (phone, tablet, Android TV, Google TV) | The device it runs on | Built by GitHub Actions. Not run on a device yet. |
 | [`tizen/`](tizen) | Samsung Tizen TV app (sideload) | The Samsung TV, with the TV remote | Logic tested against a mock NAS. Not run on a TV yet. |
 
 ## Which one to use
 
-- **Phone as remote, playing on the Samsung TV:** `web/`. Run the server on any always-on computer on the LAN, open `/tv` in the Samsung TV browser, and use the phone page to choose files. Whether the TV browser plays your files (MKV, HEVC, subtitles) is the weak point and is unverified.
+- **Phone as remote, playing on the Samsung TV:** `web/`. Run the server on any always-on computer on the LAN, open `/tv` in the Samsung TV browser, and use the phone page to choose files. A video from Files is streamed by this server straight to the TV browser. The phone does not play it. DLNA can still play on the phone. MP4 with H.264 and AAC is the baseline to try. MKV, HEVC, DTS, and external subtitles are unverified. See [docs/PLAYBACK.md](docs/PLAYBACK.md).
 - **Google TV Streamer or other Android TV:** `android/`. Install the APK on the TV and use the remote.
 - **No extra computer, Samsung TV with Developer Mode:** `tizen/`.
 

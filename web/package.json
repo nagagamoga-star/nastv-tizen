@@ -1,7 +1,7 @@
 {
   "name": "nastv-web",
-  "version": "0.2.0",
-  "description": "Browse a NAS from your phone: DLNA, plus a read-only file share. No dependencies.",
+  "version": "0.3.0",
+  "description": "Browse a NAS from your phone. DLNA, a read-only file share, and TV playback of Files videos. No dependencies.",
   "license": "MIT",
   "private": true,
   "main": "server.js",

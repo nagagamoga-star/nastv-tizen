@@ -5,6 +5,7 @@ const assert = require('assert');
 const http = require('http');
 const { server, parseDidl, srtToVtt } = require('../server.js');
 const { runShareTests, runShareHttp } = require('./share.test.js');
+const { runMediaTests } = require('./media.test.js');
 
 function esc(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
 
@@ -142,6 +143,7 @@ function sseReader(url) {
   ctrl.close();
 
   await runShareHttp(base);
+  await runMediaTests(base);
 
   console.log('ALL WEB TESTS PASSED');
   process.exit(0);

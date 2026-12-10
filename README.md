@@ -16,7 +16,7 @@ Browse a NAS DLNA/UPnP media server (written against a Buffalo LinkStation LS210
 
 ## Builds
 
-GitHub Actions builds the Android APK and runs the web tests on every push. Download the APK from the latest run's artifacts, or from Releases when a `v*` tag has been pushed.
+GitHub Actions builds the Android APK and runs the web tests on every push. Every push to `main` refreshes the **android-latest** pre-release on the Releases page with a debug-signed APK.
 
 ## Limits shared by all three
 

@@ -5,7 +5,7 @@ Native app for phone, tablet, Android TV and Google TV. It finds the NAS's DLNA 
 It plays on the device it runs on. On a Google TV Streamer it plays on the TV with the TV remote. On a phone it plays on the phone: this app does not cast to another screen. For phone-as-remote on a TV, use `web/`.
 
 ## Install
-Build output: GitHub Actions artifact `NasTV-android-debug`, or the APK on the Releases page. Copy it to the device and open it, allowing installs from that source. On Android TV, use a file manager app or `adb install NasTV-android-debug.apk`.
+Download `NasTV-android-debug.apk` from the android-latest pre-release on the Releases page (or the `NasTV-android-debug` artifact of a Build run). Copy it to the device and open it, allowing installs from that source. On Android TV, use a file manager app or `adb install NasTV-android-debug.apk`.
 
 The APK is debug-signed with a key generated on the build machine. Each build has a different signature, so install a newer build by uninstalling the old one first (resume positions are lost).
 

@@ -1,0 +1,96 @@
+/* NasTV QA styles — loaded after style.css. Namespaced with .qa- so nothing
+ * here can clash with the app's own rules.
+ *
+ * Focus visibility (QA: unmistakable at 3 metres):
+ * - .row.sel gets a high-contrast outline plus a slight scale on top of its
+ *   existing background shift. Plain :focus rules do the real work on this
+ *   TV generation; :focus-visible below is a progressive enhancement only.
+ */
+.row.sel {
+  outline: 4px solid #4da3ff;
+  outline-offset: 2px;
+  transform: scale(1.02);
+}
+
+:focus-visible {
+  outline: 4px solid #4da3ff;
+  outline-offset: 3px;
+}
+
+#osd:focus {
+  outline: 4px solid #4da3ff;
+  outline-offset: -4px;
+}
+
+/* Overlays: offline popup + exit confirmation. */
+.qa-overlay {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1920px;
+  height: 1080px;
+  background: rgba(0, 0, 0, .72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 50;
+}
+
+.qa-overlay.hidden {
+  display: none !important;
+}
+
+.qa-dialog {
+  width: 1000px;
+  background: #1c1f26;
+  border: 3px solid #3c4048;
+  border-radius: 16px;
+  padding: 48px 56px;
+}
+
+.qa-title {
+  font-size: 44px;
+  font-weight: bold;
+  color: #fff;
+  margin-bottom: 18px;
+}
+
+.qa-msg {
+  font-size: 30px;
+  color: #bdc1c6;
+  line-height: 1.4;
+  margin-bottom: 40px;
+}
+
+.qa-actions {
+  display: flex;
+  gap: 28px;
+}
+
+.qa-btn {
+  font-size: 36px;
+  padding: 16px 48px;
+  margin-top: 0;
+  background: #2a2e36;
+  color: #e8eaed;
+  border: 3px solid #3c4048;
+  border-radius: 10px;
+}
+
+.qa-btn.primary {
+  background: #2b6cb0;
+  border-color: #2b6cb0;
+}
+
+.qa-btn:focus {
+  outline: none;
+  border-color: #4da3ff;
+  box-shadow: 0 0 0 4px rgba(77, 163, 255, .45);
+  transform: scale(1.05);
+}
+
+/* Hover mirrors focus exactly, so a virtual pointer can never leave a ghost
+ * highlight that conflicts with the D-pad focus state. */
+.qa-btn:hover {
+  border-color: #4da3ff;
+}

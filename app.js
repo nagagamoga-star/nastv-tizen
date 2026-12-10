@@ -310,4 +310,12 @@
   $('host').value = cfg.host; $('port').value = cfg.port; $('desc').value = cfg.desc;
   show('settings'); focusField(cfg.host ? 3 : 0);
   if (cfg.host) { $('msg').style.color = '#9aa0a6'; $('msg').textContent = 'Press OK on Connect to reconnect to ' + cfg.host + '.'; }
+
+  /* QA bridge: lets nastv-qa.js reload the current folder after a network retry. */
+  window.NasTV = {
+    reloadCurrent: function () {
+      var cur = state.stack[state.stack.length - 1];
+      if (cur) openDir(cur.id, cur.name, cur.sel || 0, true);
+    }
+  };
 })();

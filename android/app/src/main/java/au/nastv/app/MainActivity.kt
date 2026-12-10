@@ -95,7 +95,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun askManual() {
         val input = EditText(this)
-        input.hint = "192.168.0.111 or 192.168.0.111:9000"
+        input.hint = "192.168.1.10 or 192.168.1.10:9000"
         input.inputType = InputType.TYPE_CLASS_TEXT
         input.setSingleLine()
         AlertDialog.Builder(this)

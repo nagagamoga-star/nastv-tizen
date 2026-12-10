@@ -11,6 +11,7 @@
 <header>
   <h1>NasTV</h1>
   <span id="tvchip" class="chip off">TV offline</span>
+  <button id="btnFiles" type="button">Files</button>
   <button id="btnServers" type="button">Servers</button>
 </header>
 
@@ -21,17 +22,24 @@
   </div>
   <ul id="serverList" class="plain"></ul>
   <form id="manual" class="row">
-    <input id="mhost" placeholder="NAS IP, e.g. 192.168.0.111" inputmode="decimal" autocomplete="off">
+    <input id="mhost" placeholder="NAS IP, e.g. 192.168.1.10" inputmode="decimal" autocomplete="off">
     <input id="mport" placeholder="Port" inputmode="numeric" size="5" autocomplete="off">
     <button type="submit">Connect</button>
   </form>
-  <p class="hint">Port is the NAS DLNA port. Buffalo LinkStation usually answers on 9000, but that is a guess: if it fails, leave the port blank to try 9000, 50001 and 8200.</p>
+  <p class="hint">Port is the NAS DLNA port. Many servers answer on 9000, but that is a guess: if it fails, leave the port blank to try 9000, 50001 and 8200.</p>
 </section>
 
 <nav id="crumb" hidden>
   <button id="btnBack" type="button">Back</button>
   <span id="path"></span>
 </nav>
+
+<div id="fileSort" class="seg" hidden>
+  <button type="button" data-s="name">Name</button>
+  <button type="button" data-s="date">Date</button>
+  <button type="button" data-s="size">Size</button>
+</div>
+<div id="folderBanner" class="folder" hidden></div>
 
 <div id="seg" class="seg" hidden>
   <button type="button" data-t="tv">Play on TV</button>

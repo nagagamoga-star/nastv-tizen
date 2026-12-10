@@ -1,10 +1,10 @@
 # NasTV
 
-Browse a NAS DLNA/UPnP media server (written against a Buffalo LinkStation LS210D) and play its video and audio, with one small app per platform. All three are LAN only and read the NAS through its existing DLNA server, so nothing is installed on the NAS.
+Browse a home NAS and play its video and audio, with one small app per platform. All three are LAN only. Read [NOTES.md](NOTES.md) before adding features. The plan for the file explorer, subtitles, media info, and later streaming is in [docs/PLAN.md](docs/PLAN.md).
 
 | Folder | What it is | Plays on | Status |
 |---|---|---|---|
-| [`web/`](web) | Node server plus a phone controller page and a TV player page | Any browser: the TV's browser (phone as remote) or the phone itself | Server and relay tested against a mock NAS. Not tried on a real TV or the Buffalo. |
+| [`web/`](web) | Node server, phone page, TV page, and a read-only file explorer | Any browser: the TV's browser (phone as remote) or the phone itself | Server, relay, and file explorer tested without a real NAS. Not tried on a real TV or a home NAS. |
 | [`android/`](android) | Native Android app (phone, tablet, Android TV, Google TV) | The device it runs on | Built by GitHub Actions. Not run on a device yet. |
 | [`tizen/`](tizen) | Samsung Tizen TV app (sideload) | The Samsung TV, with the TV remote | Logic tested against a mock NAS. Not run on a TV yet. |
 
@@ -20,7 +20,7 @@ GitHub Actions builds the Android APK and runs the web tests on every push. Ever
 
 ## Limits shared by all three
 
-- They only see what the NAS's DLNA server lists. Buffalo's built-in DLNA server is known to omit some file types, notably `.mkv`, and may hide subtitles.
+- DLNA browsing only sees what the NAS DLNA server lists. Some NAS DLNA servers omit some file types, notably `.mkv`, and may hide subtitles. The web file explorer reads the file share instead, so those files can still be listed there. The Android and Samsung apps still use DLNA only.
 - No login. Anyone on your network can use them. Do not forward any port to the internet.
 
 MIT licensed, see [LICENSE](LICENSE).

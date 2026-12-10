@@ -1,26 +1,26 @@
-# NasTV for Samsung Tizen
+# NasTV
 
-Browse the Buffalo NAS DLNA media server from the TV remote and play files on the TV itself.
-The TV's own player (AVPlay) pulls the video straight from the NAS. No phone, no PC, no transcoding.
+Browse a NAS DLNA/UPnP media server (written against a Buffalo LinkStation LS210D) and play its video and audio, with one small app per platform. All three are LAN only and read the NAS through its existing DLNA server, so nothing is installed on the NAS.
 
-## Status
-- Tested: the browse/navigation/play logic against a mock UPnP server (folders, back, file list, video filter, subtitle link pick-up).
-- NOT tested: on a real Samsung TV, on the Buffalo LS210D, AVPlay codec support, subtitles, install.
-- Not signed. A Tizen TV needs a Samsung certificate tied to the TV before it will install.
+| Folder | What it is | Plays on | Status |
+|---|---|---|---|
+| [`web/`](web) | Node server plus a phone controller page and a TV player page | Any browser: the TV's browser (phone as remote) or the phone itself | Server and relay tested against a mock NAS. Not tried on a real TV or the Buffalo. |
+| [`android/`](android) | Native Android app (phone, tablet, Android TV, Google TV) | The device it runs on | Built by GitHub Actions. Not run on a device yet. |
+| [`tizen/`](tizen) | Samsung Tizen TV app (sideload) | The Samsung TV, with the TV remote | Logic tested against a mock NAS. Not run on a TV yet. |
 
-## Install (try in this order)
-1. On the TV: Apps panel, type 12345, switch Developer mode ON, enter the IP of the PC you install from, then restart the TV.
-2. On the PC: use Apps2Samsung (github.com/Apps2Samsung/Apps2Samsung) to install NasTV.wgt over the network.
-   Alternative: Tizen Studio with a Samsung certificate that includes the TV's DUID, then right click the project and Run As Tizen Web Application.
-3. USB install: I could not confirm that current Tizen TVs install .wgt files from a USB stick. Developer Mode over the network is the route that is documented. If a USB option exists on your TV model, copy NasTV.wgt to the stick and look for it under Apps or Source.
-4. Smart Monitors: sideloading is unverified. Check that Developer Mode opens on your unit first.
+## Which one to use
 
-## Use
-- Enter the NAS IP. DLNA port defaults to 9000 (a guess for Buffalo's server; change it if connecting fails).
-- Leave "Description path" blank to auto-detect. If auto-detect fails, open http://NAS-IP:PORT/ in a PC browser and note the XML description path.
-- Remote: Up/Down move, OK opens or plays, Back goes up. While playing: OK = pause/play, Left = back 10 s, Right = forward 30 s, Back/Stop = stop. Playback position is remembered per file.
+- **Phone as remote, playing on the Samsung TV:** `web/`. Run the server on any always-on computer on the LAN, open `/tv` in the Samsung TV browser, and use the phone page to choose files. Whether the TV browser plays your files (MKV, HEVC, subtitles) is the weak point and is unverified.
+- **Google TV Streamer or other Android TV:** `android/`. Install the APK on the TV and use the remote.
+- **No extra computer, Samsung TV with Developer Mode:** `tizen/`.
 
-## Limits
-- Browsing uses the NAS's DLNA server, which may hide .mkv or subtitle files (Buffalo's list omits them). If MKVs are missing, the NAS DLNA server is the cause.
-- Discovery is manual (IP entry). JavaScript on a TV cannot send the UDP discovery packets.
-- Formats are whatever the TV's player supports. Recent Samsung models dropped DTS audio.
+## Builds
+
+GitHub Actions builds the Android APK and runs the web tests on every push. Download the APK from the latest run's artifacts, or from Releases when a `v*` tag has been pushed.
+
+## Limits shared by all three
+
+- They only see what the NAS's DLNA server lists. Buffalo's built-in DLNA server is known to omit some file types, notably `.mkv`, and may hide subtitles.
+- No login. Anyone on your network can use them. Do not forward any port to the internet.
+
+MIT licensed, see [LICENSE](LICENSE).

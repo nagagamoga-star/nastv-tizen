@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1220">
+<title>NasTV</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>NasTV</h1>
+  <span id="tvchip" class="chip off">TV offline</span>
+  <button id="btnServers" type="button">Servers</button>
+</header>
+
+<section id="servers" hidden>
+  <div class="row">
+    <button id="btnScan" type="button">Scan network</button>
+    <span id="scanState"></span>
+  </div>
+  <ul id="serverList" class="plain"></ul>
+  <form id="manual" class="row">
+    <input id="mhost" placeholder="NAS IP, e.g. 192.168.0.111" inputmode="decimal" autocomplete="off">
+    <input id="mport" placeholder="Port" inputmode="numeric" size="5" autocomplete="off">
+    <button type="submit">Connect</button>
+  </form>
+  <p class="hint">Port is the NAS DLNA port. Buffalo LinkStation usually answers on 9000, but that is a guess: if it fails, leave the port blank to try 9000, 50001 and 8200.</p>
+</section>
+
+<nav id="crumb" hidden>
+  <button id="btnBack" type="button">Back</button>
+  <span id="path"></span>
+</nav>
+
+<div id="seg" class="seg" hidden>
+  <button type="button" data-t="tv">Play on TV</button>
+  <button type="button" data-t="local">Play here</button>
+</div>
+
+<div id="msg" role="status"></div>
+<ul id="list" class="plain"></ul>
+
+<footer id="remote" hidden>
+  <div id="rtitle"></div>
+  <div class="row">
+    <span id="rpos">0:00</span>
+    <input id="rseek" type="range" min="0" max="1000" value="0">
+    <span id="rdur">0:00</span>
+  </div>
+  <div class="row btns">
+    <button data-c="back10" type="button">-10s</button>
+    <button data-c="toggle" id="rplay" type="button">Play</button>
+    <button data-c="fwd30" type="button">+30s</button>
+    <button data-c="vdn" type="button">Vol -</button>
+    <button data-c="vup" type="button">Vol +</button>
+    <button data-c="stop" type="button">Stop</button>
+  </div>
+</footer>
+
+<div id="local" hidden>
+  <video id="lv" controls playsinline></video>
+  <button id="lclose" type="button">Close</button>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

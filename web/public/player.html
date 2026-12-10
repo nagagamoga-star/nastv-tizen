@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NasTV Player</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #e6edf7; font: 28px/1.4 system-ui, sans-serif; overflow: hidden; }
+  video { position: fixed; inset: 0; width: 100%; height: 100%; background: #000; }
+  #info { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 40px; }
+  #info small { color: #8ea0c4; font-size: 20px; }
+  #tap { position: fixed; bottom: 60px; left: 0; right: 0; text-align: center; background: #2f5bd2; padding: 16px; display: none; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<video id="v" playsinline></video>
+<div id="info">
+  <div id="line1">NasTV player</div>
+  <small id="line2">Open this address on your phone to choose something to play:</small>
+  <div id="addr"></div>
+</div>
+<div id="tap">Press OK to start playback</div>
+<script src="player.js"></script>
+</body>
+</html>

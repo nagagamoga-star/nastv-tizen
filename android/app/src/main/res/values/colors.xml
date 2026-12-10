@@ -1,0 +1,8 @@
+<resources>
+    <color name="bg">#0B1220</color>
+    <color name="fg">#E6EDF7</color>
+    <color name="muted">#8EA0C4</color>
+    <color name="amber">#FBBF24</color>
+    <color name="sel">#662F5BD2</color>
+    <color name="div">#16223B</color>
+</resources>

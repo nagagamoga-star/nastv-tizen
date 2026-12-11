@@ -145,6 +145,16 @@ function sseReader(url) {
   await runShareHttp(base);
   await runMediaTests(base);
 
+  const { spawnSync } = require('child_process');
+  const cast = spawnSync(process.execPath, ['--test', '--test-timeout', '60000', require('path').join(__dirname, 'cast.test.js')], {
+    stdio: 'inherit',
+    env: process.env,
+  });
+  if (cast.status !== 0) {
+    console.error('CAST TESTS FAILED');
+    process.exit(cast.status || 1);
+  }
+
   console.log('ALL WEB TESTS PASSED');
   process.exit(0);
 })().catch((e) => { console.error('TEST FAILED:', e); process.exit(1); });

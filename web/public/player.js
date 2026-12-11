@@ -11,7 +11,7 @@
 
   function report(extra) {
     var b = { pos: v.currentTime || 0, dur: isFinite(v.duration) ? v.duration : 0, paused: v.paused,
-      ended: v.ended, error: lastError, title: title };
+      ended: v.ended, error: lastError, title: title, volume: Math.round((v.volume || 0) * 100) };
     if (extra) for (var k in extra) b[k] = extra[k];
     fetch('/api/status', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) })
       .catch(function () { /* controller will retry on next tick */ });
@@ -83,7 +83,10 @@
       case 'toggle': if (v.paused) tryPlay(); else v.pause(); break;
       case 'seek': v.currentTime = Math.max(0, (v.currentTime || 0) + (Number(c.delta) || 0)); break;
       case 'seekto': v.currentTime = Math.max(0, Number(c.to) || 0); break;
-      case 'volume': v.volume = Math.min(1, Math.max(0, v.volume + (Number(c.delta) || 0))); break;
+      case 'volume':
+        if (c.level != null) v.volume = Math.min(1, Math.max(0, Number(c.level) / 100));
+        else v.volume = Math.min(1, Math.max(0, v.volume + (Number(c.delta) || 0)));
+        break;
       case 'stop': stop(); break;
     }
   }
@@ -94,7 +97,7 @@
     if (v.textTracks && v.textTracks.length) v.textTracks[0].mode = 'showing';
     report();
   });
-  ['play', 'pause', 'ended', 'seeked', 'durationchange'].forEach(function (e) { v.addEventListener(e, function () { report(); }); });
+  ['play', 'pause', 'ended', 'seeked', 'durationchange', 'volumechange'].forEach(function (e) { v.addEventListener(e, function () { report(); }); });
   v.addEventListener('error', function () {
     var codes = { 1: 'aborted', 2: 'network error', 3: 'decode error', 4: 'format or codec not supported by this TV browser' };
     lastError = codes[v.error && v.error.code] || 'playback error';

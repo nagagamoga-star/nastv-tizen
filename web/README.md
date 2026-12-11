@@ -1,8 +1,8 @@
 # NasTV web
 
-Phone as remote, TV browser as the screen. One zero-dependency Node server (Node 18 or newer) on any computer that stays on: a Raspberry Pi, the spare laptop, a mini PC.
+Phone as remote. The screen is the TV browser or a DLNA MediaRenderer. One zero-dependency Node server (Node 18 or newer) on any computer that stays on: a Raspberry Pi, the spare laptop, a mini PC.
 
-Why a server is needed: a web page cannot send the UDP discovery packets, and cannot talk to a DLNA server directly because those servers send no CORS headers. The server does discovery, folder browsing and subtitle conversion, and relays remote-control commands to the TV page.
+Why a server is needed: a web page cannot send the UDP discovery packets, and cannot talk to a DLNA device directly because those devices send no CORS headers. The server does discovery, folder browsing, subtitle conversion, renderer SOAP, and relays remote-control commands to the TV page.
 
 ## Run
 ```
@@ -11,16 +11,40 @@ node server.js
 ```
 It prints two addresses.
 - **Phone:** open the first one. Tap Servers, then Scan network (or enter the NAS IP). Browse and tap a file. Or tap Files and choose a video from the share.
-- **TV:** open the second one (`/tv`) in the Samsung TV's web browser once. Leave it open. The phone page shows "TV connected".
+- **TV browser:** open the second one (`/tv`) in the Samsung TV's web browser once, if you want that page to be the screen. Leave it open.
 
-DLNA "Play on TV" sends the file's NAS address to the TV page, which plays it directly from the NAS. "Play here" plays a DLNA item in the phone's own browser.
+The bottom bar is the remote. **Play on** lists three kinds of output:
 
-Files "Play on TV" is different. The phone sends an opaque id. The TV browser requests `/api/media/<id>` from this server and plays that. The phone does not download or play the file, including when the TV page is closed. Details, format limits, and the manual TV checklist are in [docs/PLAYBACK.md](../docs/PLAYBACK.md).
+- **TV browser** — the `/tv` page, with a live online or offline line.
+- **A DLNA MediaRenderer** — any television the server found with SSDP. Refresh keeps the rows that are already listed until the new scan finishes. The active output stays at the top. The last 32 outputs you actually pick are remembered in the browser and sorted by how often and how recently you used them.
+- **This phone** — plays a DLNA item in this browser. It is not available for Files. The phone does not download or play a Files video, including when no screen is connected.
+
+Files playback sends `{ cmd: "load", source: "files", id, target }` and nothing else. The server builds `http://<lan-host>:<port>/api/media/<id>` for a renderer, or tells the `/tv` page to request that same path. A sibling `.srt` is WebVTT for the browser and `sec:CaptionInfoEx` for a renderer. Details, format limits, and both manual checklists are in [docs/PLAYBACK.md](../docs/PLAYBACK.md).
+
+On a keyboard, the controller page uses Space for play/pause, Left for −10s, Right for +30s, Up and Down for volume, Esc to stop, and `?` for the shortcut card. Keys are ignored while typing in a field. The page follows the system light or dark setting.
+
+## CLI
+
+With the server already running on this computer:
+
+```
+node nastv.js devices
+node nastv.js now-playing
+node nastv.js play-pause
+node nastv.js pause
+node nastv.js stop
+node nastv.js seek 90
+node nastv.js seek +10
+node nastv.js seek -10
+node nastv.js volume 30
+```
+
+`NASTV_URL` overrides the server address. When it is unset, the CLI uses `http://127.0.0.1:8080` (or `PORT` if you set that). That is the machine the server is on, not another phone.
 
 ## Notes
 - Subtitles: `.srt` only, converted to WebVTT by the server.
 - Resume positions are kept in the phone browser, per file.
-- Test: `node test/test.js` (mock NAS and a temporary folder, no real NAS needed).
+- Test: `node test/test.js` (mock NAS, a mock DLNA renderer, and a temporary folder, no real NAS or TV needed). `node --test test/cast.test.js` runs the casting cases on their own.
 - Binds to all interfaces on port 8080. Change with `PORT=9090 node server.js`.
 - LAN only. There is no login. The server refuses to fetch anything outside private IPv4 ranges.
 

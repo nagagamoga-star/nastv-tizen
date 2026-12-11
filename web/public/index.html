@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0b1220">
+<meta name="theme-color" content="#0e1218" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f5f7f8" media="(prefers-color-scheme: light)">
 <title>NasTV</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header>
   <h1>NasTV</h1>
-  <span id="tvchip" class="chip off">TV offline</span>
   <button id="btnFiles" type="button">Files</button>
   <button id="btnServers" type="button">Servers</button>
 </header>
@@ -41,42 +41,93 @@
 </div>
 <div id="folderBanner" class="folder" hidden></div>
 
-<div id="filePlay" hidden>
-  <span id="filePlayName"></span>
-  <button id="btnPlayTv" type="button">Play on TV</button>
-  <span id="filePlayHint" class="hint"></span>
-</div>
-
-<div id="seg" class="seg" hidden>
-  <button type="button" data-t="tv">Play on TV</button>
-  <button type="button" data-t="local">Play here</button>
-</div>
-
 <div id="msg" role="status"></div>
 <ul id="list" class="plain"></ul>
 
-<footer id="remote" hidden>
-  <div id="rtitle"></div>
-  <div class="row">
-    <span id="rpos">0:00</span>
-    <input id="rseek" type="range" min="0" max="1000" value="0">
-    <span id="rdur">0:00</span>
+<footer id="player" class="player">
+  <div class="now">
+    <div id="nowTitle">Nothing playing</div>
+    <div class="meta"><span id="nowDot" class="dot" hidden></span><span id="nowState">Choose a video</span></div>
   </div>
-  <div class="row btns">
-    <button data-c="back10" type="button">-10s</button>
-    <button data-c="toggle" id="rplay" type="button">Play</button>
-    <button data-c="fwd30" type="button">+30s</button>
-    <button data-c="vdn" type="button">Vol -</button>
-    <button data-c="vup" type="button">Vol +</button>
-    <button data-c="stop" type="button">Stop</button>
+  <div class="mid">
+    <div class="tbtns">
+      <button id="btnBack10" type="button" aria-label="Back 10 seconds">
+        <svg viewBox="0 0 32 24" width="32" height="24" aria-hidden="true"><path d="M13.5 6.5 7 12l6.5 5.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><text x="16.5" y="16" fill="currentColor" font-size="11" font-family="system-ui,sans-serif" font-weight="650">10</text></svg>
+      </button>
+      <button id="btnPlay" type="button" aria-label="Play">
+        <svg class="icon-play" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M8.2 5.2v13.6L18.5 12z" fill="currentColor"/></svg>
+        <svg class="icon-pause" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M7 5h3.2v14H7zm6.8 0H17v14h-3.2z" fill="currentColor"/></svg>
+      </button>
+      <button id="btnFwd30" type="button" aria-label="Forward 30 seconds">
+        <svg viewBox="0 0 36 24" width="36" height="24" aria-hidden="true"><text x="1" y="16" fill="currentColor" font-size="11" font-family="system-ui,sans-serif" font-weight="650">30</text><path d="M22.5 6.5 29 12l-6.5 5.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <button id="btnStop" type="button" aria-label="Stop">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.6" fill="currentColor"/></svg>
+      </button>
+    </div>
+    <div class="seekline">
+      <span id="rpos">0:00</span>
+      <input id="rseek" type="range" min="0" max="1000" value="0" aria-label="Seek">
+      <span id="rdur">0:00</span>
+    </div>
+  </div>
+  <div class="out">
+    <div class="vol" id="volBox">
+      <button id="btnVol" type="button" aria-label="Volume" aria-expanded="false">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 10v4h3.2L12 18V6L7.2 10z" fill="currentColor"/><path d="M15.2 9.2a3.8 3.8 0 0 1 0 5.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      </button>
+      <input id="rvol" type="range" min="0" max="100" value="50" aria-label="Volume">
+    </div>
+    <button id="btnPlayOn" type="button" class="playon" aria-haspopup="dialog" aria-expanded="false" aria-controls="sheet">
+      <span id="outDot" class="dot" hidden></span>
+      <span class="playon-copy">
+        <span class="playon-k">Play on</span>
+        <span id="playOnName">TV browser</span>
+      </span>
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M7 10l5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
   </div>
 </footer>
 
+<div id="sheet" class="sheet" hidden>
+  <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+    <div class="sheet-head">
+      <h2 id="sheetTitle">Play on</h2>
+      <button id="btnRefresh" type="button" aria-label="Refresh renderers">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M19.5 4.5V9H15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+    </div>
+    <p id="sheetMsg" class="hint"></p>
+    <ul id="outList" class="out-list">
+      <li>TV browser</li>
+      <li>This phone</li>
+    </ul>
+  </div>
+</div>
+
+<div id="keys" class="sheet" hidden>
+  <div class="sheet-card keys-card" role="dialog" aria-modal="true" aria-labelledby="keysTitle">
+    <div class="sheet-head">
+      <h2 id="keysTitle">Shortcuts</h2>
+      <button id="btnKeysClose" type="button" aria-label="Close">Esc</button>
+    </div>
+    <ul class="keys">
+      <li><kbd>Space</kbd><span>Play or pause</span></li>
+      <li><kbd>←</kbd><span>Back 10 seconds</span></li>
+      <li><kbd>→</kbd><span>Forward 30 seconds</span></li>
+      <li><kbd>↑</kbd><kbd>↓</kbd><span>Volume</span></li>
+      <li><kbd>Esc</kbd><span>Stop, or close this card</span></li>
+      <li><kbd>?</kbd><span>Show or hide shortcuts</span></li>
+    </ul>
+  </div>
+</div>
+
 <div id="local" hidden>
-  <video id="lv" controls playsinline></video>
+  <video id="lv" playsinline></video>
   <button id="lclose" type="button">Close</button>
 </div>
 
+<script src="rank.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

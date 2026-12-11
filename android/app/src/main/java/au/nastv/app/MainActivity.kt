@@ -1540,6 +1540,8 @@ class MainActivity : AppCompatActivity() {
             val ctx = CastContext.getSharedInstance(this)
             castContext = ctx
             CastButtonFactory.setUpMediaRouteButton(this, button)
+            // keep the icon on screen even when no Cast device is found, so the chooser can say it is searching
+            button.setAlwaysVisible(true)
             val cp = CastPlayer(ctx)
             listen(cp)
             cp.setSessionAvailabilityListener(object : SessionAvailabilityListener {

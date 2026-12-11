@@ -19,6 +19,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ListView
+import android.widget.ProgressBar
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
@@ -48,6 +49,9 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var list: ListView
     private lateinit var statusLine: TextView
+    private lateinit var statusBusy: ProgressBar
+    private lateinit var btnRetry: Button
+    private var retryAction: (() -> Unit)? = null
     private lateinit var crumb: TextView
     private lateinit var folderLine: TextView
     private lateinit var sortRow: View
@@ -188,6 +192,9 @@ class MainActivity : AppCompatActivity() {
     private fun bind() {
         list = findViewById(R.id.list)
         statusLine = findViewById(R.id.status)
+        statusBusy = findViewById(R.id.statusBusy)
+        btnRetry = findViewById(R.id.btnRetry)
+        btnRetry.setOnClickListener { retryAction?.invoke() }
         crumb = findViewById(R.id.crumb)
         folderLine = findViewById(R.id.folderLine)
         sortRow = findViewById(R.id.sortRow)
@@ -342,8 +349,21 @@ class MainActivity : AppCompatActivity() {
         runOnUiThread { if (alive && !isFinishing) block() }
     }
 
-    private fun show(text: String?) {
-        statusLine.text = text.orEmpty()
+    /** Hints and warnings: warn colour, no spinner, no Retry. */
+    private fun show(text: String?) = setStatus(text.orEmpty(), R.color.warn, busy = false, retry = null)
+
+    /** Work in progress: muted colour with a spinner. */
+    private fun showBusy(text: String) = setStatus(text, R.color.muted, busy = true, retry = null)
+
+    /** A failure the user can retry: warn colour and a Retry button. */
+    private fun showError(text: String, retry: (() -> Unit)?) = setStatus(text, R.color.warn, busy = false, retry = retry)
+
+    private fun setStatus(text: String, colorRes: Int, busy: Boolean, retry: (() -> Unit)?) {
+        statusLine.text = text
+        statusLine.setTextColor(color(colorRes))
+        statusBusy.visibility = if (busy && text.isNotEmpty()) View.VISIBLE else View.GONE
+        retryAction = retry
+        btnRetry.visibility = if (retry != null && text.isNotEmpty()) View.VISIBLE else View.GONE
     }
 
     /* ---- NasTV server ---- */
@@ -632,7 +652,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun scan(showPicker: Boolean) {
-        if (showPicker) show("Scanning the network...")
+        if (showPicker) showBusy("Scanning the network...")
         io.execute {
             val found = try {
                 Upnp.discover(this)
@@ -644,7 +664,16 @@ class MainActivity : AppCompatActivity() {
                 renderers = Renderers.dedupe(localFound, serverFound)
                 renderSheet()
                 if (!showPicker) return@ui
-                show(if (found.servers.isEmpty()) "No media server found automatically." else "")
+                if (found.servers.size == 1) {
+                    show("")
+                    openServer(found.servers[0])
+                    return@ui
+                }
+                if (found.servers.isEmpty()) {
+                    showError("No media server found automatically.") { scan(showPicker = true) }
+                } else {
+                    show("")
+                }
                 val labels = found.servers.map { it.name + "  (" + it.host + ")" } + "Enter IP address..."
                 AlertDialog.Builder(this)
                     .setTitle("Media server")
@@ -681,7 +710,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val ports = if (given != null) listOf(given) else listOf(9000, 50001, 8200)
-        show("Looking for a media server...")
+        showBusy("Looking for a media server...")
         io.execute {
             for (p in ports) {
                 val s = try {
@@ -694,7 +723,7 @@ class MainActivity : AppCompatActivity() {
                     return@execute
                 }
             }
-            ui { show("No DLNA server found. Check the IP and that DLNA is on.") }
+            ui { showError("No DLNA server found. Check the IP and that DLNA is on.") { askManual() } }
         }
     }
 
@@ -743,7 +772,7 @@ class MainActivity : AppCompatActivity() {
         val seq = ++loadSeq
         val cur = stack.lastOrNull()
         crumb.text = stack.joinToString(" / ") { it.title }
-        show("Loading...")
+        showBusy("Loading...")
         val refresh = stack.size <= 1
         io.execute {
             try {
@@ -754,7 +783,7 @@ class MainActivity : AppCompatActivity() {
                     if (cur != null) renderLibrary()
                 }
             } catch (e: Exception) {
-                ui { if (seq == loadSeq) show(e.message ?: "Could not read the library.") }
+                ui { if (seq == loadSeq) showError(Friendly.browseError(e)) { load() } }
             }
         }
     }
@@ -821,7 +850,7 @@ class MainActivity : AppCompatActivity() {
         crumb.text = stack.joinToString(" / ") { it.title }
         sortRow.visibility = View.GONE
         folderLine.visibility = View.GONE
-        show("Loading...")
+        showBusy("Loading...")
         io.execute {
             try {
                 val items = Upnp.browse(srv, cur.key).sortedBy { !it.isDir }
@@ -834,7 +863,7 @@ class MainActivity : AppCompatActivity() {
                     list.requestFocus()
                 }
             } catch (e: Exception) {
-                ui { if (seq == loadSeq) show("Browse failed: " + (e.message ?: "error")) }
+                ui { if (seq == loadSeq) showError(Friendly.browseError(e)) { load() } }
             }
         }
     }
@@ -846,7 +875,7 @@ class MainActivity : AppCompatActivity() {
         crumb.text = stack.joinToString(" / ") { it.title }
         sortRow.visibility = View.VISIBLE
         folderLine.visibility = View.GONE
-        show("Loading...")
+        showBusy("Loading...")
         val sort = fileSort
         val desc = fileDesc
         io.execute {
@@ -873,7 +902,7 @@ class MainActivity : AppCompatActivity() {
                     show(if (page.items.isEmpty()) "This folder is empty." else "")
                 }
             } catch (e: Exception) {
-                ui { if (seq == loadSeq) show(e.message ?: "Could not open the folder.") }
+                ui { if (seq == loadSeq) showError(Friendly.browseError(e)) { load() } }
             }
         }
     }
@@ -904,12 +933,13 @@ class MainActivity : AppCompatActivity() {
     private fun play(entry: Entry) {
         if (mode == "files" || mode == "movies" || mode == "shows") return
         val ref = entry.id.ifBlank { entry.url }
-        val saved = progressMap[WatchProgress.key("dlna", ref)]
-        if (saved != null && (WatchProgress.inProgress(saved) || saved.watched)) {
-            askResume(saved) { beginPlay(entry, it) }
+        val key = WatchProgress.key("dlna", ref)
+        val saved = progressMap[key]
+        if (WatchProgress.askBeforePlaying(saved)) {
+            askResume(saved!!) { beginPlay(entry, it) }
         } else {
-            val at = if (saved != null && !saved.watched) saved.positionSec else savedSec(entry.url)
-            beginPlay(entry, at)
+            restartIfWatched(key)
+            beginPlay(entry, WatchProgress.plainStart(saved, savedSec(entry.url)))
         }
     }
 
@@ -981,11 +1011,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun considerFile(row: Row.File) {
         val ref = joinRel(row.dir, row.item.name)
-        val saved = progressMap[WatchProgress.key("files", ref)]
-        if (saved != null && (WatchProgress.inProgress(saved) || saved.watched)) {
-            askResume(saved) { sendFile(row, it) }
+        val key = WatchProgress.key("files", ref)
+        val saved = progressMap[key]
+        if (WatchProgress.askBeforePlaying(saved)) {
+            askResume(saved!!) { sendFile(row, it) }
         } else {
-            sendFile(row, if (saved != null && !saved.watched) saved.positionSec else 0.0)
+            restartIfWatched(key)
+            sendFile(row, WatchProgress.plainStart(saved, 0.0))
         }
     }
 
@@ -1484,7 +1516,7 @@ class MainActivity : AppCompatActivity() {
     private fun listen(p: Player) {
         p.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                show("Cannot play this file: " + error.errorCodeName)
+                show(Friendly.playbackError(error.errorCodeName))
                 phonePlaying = false
                 renderPlayer()
             }
@@ -1646,10 +1678,14 @@ class MainActivity : AppCompatActivity() {
         refreshOutputs()
     }
 
+    /** Shown in the Play On sheet when nothing else needs saying. */
+    private fun idleSheetMsg(): String =
+        if (castPlayer == null) "Google Cast needs Google Play services, which this phone does not have." else ""
+
     private fun refreshOutputs() {
         if (refreshing) return
         refreshing = true
-        sheetMsg?.text = ""
+        sheetMsg?.text = idleSheetMsg()
         val base = connectedBase
         io.execute {
             val local = try {
@@ -1669,7 +1705,7 @@ class MainActivity : AppCompatActivity() {
                     sheetMsg?.text = "Refresh failed. The list is unchanged."
                 } else {
                     renderers = Renderers.dedupe(localFound, serverFound)
-                    sheetMsg?.text = ""
+                    sheetMsg?.text = idleSheetMsg()
                 }
                 refreshing = false
                 renderSheet()
@@ -1684,7 +1720,7 @@ class MainActivity : AppCompatActivity() {
             status = when {
                 connectedBase == null -> "Connect a NasTV server"
                 tvOnline -> "Online · /tv"
-                else -> "Offline · /tv"
+                else -> "Offline · open $connectedBase/tv on the TV"
             },
             live = tvOnline && output.kind == "tv",
         ))
@@ -1728,6 +1764,7 @@ class MainActivity : AppCompatActivity() {
     private fun renderSheet() {
         val view = sheetList ?: return
         sheetAdapter.items = outputItems()
+        if (sheetMsg?.text.isNullOrEmpty()) sheetMsg?.text = idleSheetMsg()
         sheetAdapter.active = if (output.kind == "dlna" && output.av.isNotEmpty()) "dlna:" + output.av else output.id
         (view.adapter as BaseAdapter).notifyDataSetChanged()
     }
@@ -1813,6 +1850,16 @@ class MainActivity : AppCompatActivity() {
             button.setOnClickListener { askResume(entry) { resumeProgress(entry, it) } }
             continueRow.addView(button)
         }
+    }
+
+    /** A watched video played again starts over and counts as unwatched until it finishes again. */
+    private fun restartIfWatched(key: String) {
+        val cur = progressMap[key] ?: return
+        if (!cur.watched) return
+        progressMap[key] = WatchProgress.restart(cur, System.currentTimeMillis())
+        saveProgress()
+        continueSig = ""
+        renderContinue()
     }
 
     private fun askResume(entry: WatchProgress.Entry, onPlay: (Double) -> Unit) {

@@ -66,6 +66,19 @@ object WatchProgress {
 
     fun mark(entry: Entry, watched: Boolean, now: Long): Entry = entry.copy(watched = watched, updatedAt = now)
 
+    /** Only part-watched videos interrupt the tap with a Resume prompt. */
+    fun askBeforePlaying(entry: Entry?): Boolean = inProgress(entry)
+
+    /** Where a plain tap starts: 0 for a watched video, else the saved spot (or fallback). */
+    fun plainStart(entry: Entry?, fallbackSec: Double): Double = when {
+        entry == null -> fallbackSec
+        entry.watched -> 0.0
+        else -> entry.positionSec
+    }
+
+    /** Replaying a watched video clears the watched flag so it can show up in Continue watching again. */
+    fun restart(entry: Entry, now: Long): Entry = entry.copy(watched = false, positionSec = 0.0, updatedAt = now)
+
     fun clock(seconds: Double): String {
         var s = kotlin.math.floor(seconds.coerceAtLeast(0.0)).toInt()
         val h = s / 3600

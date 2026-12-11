@@ -32,6 +32,12 @@ data class FilesPage(
     val items: List<FileItem>,
 )
 
+data class LibraryMovie(val title: String, val year: Int?, val name: String, val path: String, val id: String)
+data class LibraryEpisode(val title: String, val episode: Int?, val name: String, val path: String, val id: String)
+data class LibrarySeason(val season: Int, val label: String, val episodes: List<LibraryEpisode>)
+data class LibraryShow(val title: String, val seasons: List<LibrarySeason>)
+data class LibraryPage(val configured: Boolean, val error: String, val movies: List<LibraryMovie>, val shows: List<LibraryShow>)
+
 data class RemoteStatus(
     val online: Boolean,
     val title: String,
@@ -51,6 +57,11 @@ data class RemoteStatus(
 /** HTTP client for a NasTV server the phone was pointed at. The phone does not open Files media. */
 object NasClient {
     fun status(base: String): RemoteStatus = parseStatus(get(base.trimEnd('/') + "/api/status"))
+
+    fun library(base: String, refresh: Boolean): LibraryPage {
+        val q = base.trimEnd('/') + "/api/library" + if (refresh) "?refresh=1" else ""
+        return parseLibrary(JSONObject(get(q)))
+    }
 
     fun files(base: String, path: String, sort: String, desc: Boolean): FilesPage {
         val q = base.trimEnd('/') + "/api/files?path=" + enc(path) +
@@ -118,6 +129,46 @@ object NasClient {
             outputKey = o.optString("outputKey"),
             outputRev = if (o.has("outputRev")) o.optInt("outputRev") else -1,
         )
+    }
+
+    fun parseLibrary(o: JSONObject): LibraryPage {
+        val movies = ArrayList<LibraryMovie>()
+        val movieArr = o.optJSONArray("movies") ?: JSONArray()
+        for (i in 0 until movieArr.length()) {
+            val it = movieArr.optJSONObject(i) ?: continue
+            movies.add(LibraryMovie(
+                title = it.optString("title"),
+                year = if (it.has("year") && !it.isNull("year")) it.optInt("year") else null,
+                name = it.optString("name"),
+                path = it.optString("path"),
+                id = it.optString("id"),
+            ))
+        }
+        val shows = ArrayList<LibraryShow>()
+        val showArr = o.optJSONArray("shows") ?: JSONArray()
+        for (i in 0 until showArr.length()) {
+            val show = showArr.optJSONObject(i) ?: continue
+            val seasons = ArrayList<LibrarySeason>()
+            val seasonArr = show.optJSONArray("seasons") ?: JSONArray()
+            for (s in 0 until seasonArr.length()) {
+                val season = seasonArr.optJSONObject(s) ?: continue
+                val episodes = ArrayList<LibraryEpisode>()
+                val epArr = season.optJSONArray("episodes") ?: JSONArray()
+                for (e in 0 until epArr.length()) {
+                    val ep = epArr.optJSONObject(e) ?: continue
+                    episodes.add(LibraryEpisode(
+                        title = ep.optString("title"),
+                        episode = if (ep.has("episode") && !ep.isNull("episode")) ep.optInt("episode") else null,
+                        name = ep.optString("name"),
+                        path = ep.optString("path"),
+                        id = ep.optString("id"),
+                    ))
+                }
+                seasons.add(LibrarySeason(season.optInt("season"), season.optString("label"), episodes))
+            }
+            shows.add(LibraryShow(show.optString("title"), seasons))
+        }
+        return LibraryPage(o.optBoolean("configured"), o.optString("error"), movies, shows)
     }
 
     fun parseFiles(o: JSONObject): FilesPage {

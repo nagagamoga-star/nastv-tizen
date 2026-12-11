@@ -1,5 +1,9 @@
 package au.nastv.app
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
@@ -13,6 +17,7 @@ import android.view.WindowManager
 import android.widget.BaseAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.SeekBar
 import android.widget.TextView
@@ -44,8 +49,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var sortRow: View
     private lateinit var btnFiles: Button
     private lateinit var btnPhone: Button
+    private lateinit var btnMovies: Button
+    private lateinit var btnShows: Button
     private lateinit var btnServers: Button
     private lateinit var btnNastv: Button
+    private lateinit var continueBox: View
+    private lateinit var continueRow: LinearLayout
     private lateinit var videoBox: View
     private lateinit var video: PlayerView
     private lateinit var nowTitle: TextView
@@ -93,6 +102,11 @@ class MainActivity : AppCompatActivity() {
     private var lastDlna: Entry? = null
     private var nowKey = ""
     private var phonePlaying = false
+    private var library: LibraryPage? = null
+    private val progressMap = LinkedHashMap<String, WatchProgress.Entry>()
+    private var playingRef: PlayingRef? = null
+    private var continueSig = ""
+    private var castShown = ""
     @Volatile private var watching = false
     private var watchGen = 0
 
@@ -112,7 +126,16 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
         bind()
         restore()
+        loadProgress()
         wire()
+        renderContinue()
+        val castFilter = IntentFilter().apply {
+            addAction(CastNotice.ACTION_PLAY_PAUSE)
+            addAction(CastNotice.ACTION_STOP)
+        }
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(castRx, castFilter, RECEIVER_NOT_EXPORTED)
+        else @Suppress("UnspecifiedRegisterReceiverFlag") registerReceiver(castRx, castFilter)
+        askNotifications()
         poll.scheduleAtFixedRate({ tick() }, 1, 1, TimeUnit.SECONDS)
         val saved = savedServer()
         if (saved != null) openServer(saved)
@@ -133,7 +156,22 @@ class MainActivity : AppCompatActivity() {
         poll.shutdownNow()
         io.shutdownNow()
         localHttp.stop()
+        try {
+            unregisterReceiver(castRx)
+        } catch (_: Exception) {
+            // already unregistered
+        }
+        CastSessionService.dismiss(this)
         super.onDestroy()
+    }
+
+    private val castRx = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                CastNotice.ACTION_PLAY_PAUSE -> togglePlay()
+                CastNotice.ACTION_STOP -> stopPlayback()
+            }
+        }
     }
 
     private fun bind() {
@@ -144,8 +182,12 @@ class MainActivity : AppCompatActivity() {
         sortRow = findViewById(R.id.sortRow)
         btnFiles = findViewById(R.id.btnFiles)
         btnPhone = findViewById(R.id.btnPhone)
+        btnMovies = findViewById(R.id.btnMovies)
+        btnShows = findViewById(R.id.btnShows)
         btnServers = findViewById(R.id.btnServers)
         btnNastv = findViewById(R.id.btnNastv)
+        continueBox = findViewById(R.id.continueBox)
+        continueRow = findViewById(R.id.continueRow)
         videoBox = findViewById(R.id.videoBox)
         video = findViewById(R.id.video)
         video.useController = false
@@ -164,6 +206,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun wire() {
         btnFiles.setOnClickListener { showFiles() }
+        btnMovies.setOnClickListener { showLibrary("movies") }
+        btnShows.setOnClickListener { showLibrary("shows") }
         btnPhone.setOnClickListener { showPhone() }
         btnServers.setOnClickListener {
             if (mode != "dlna") showDlna() else scan(showPicker = true)
@@ -465,6 +509,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 41) return
         if (requestCode != 77) return
         if (hasMediaAccess()) showPhone() else show("Allow access to videos and music to browse this phone.")
     }
@@ -552,6 +597,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun markMode() {
         btnFiles.setTextColor(color(if (mode == "files") R.color.accent else R.color.fg))
+        btnMovies.setTextColor(color(if (mode == "movies") R.color.accent else R.color.fg))
+        btnShows.setTextColor(color(if (mode == "shows") R.color.accent else R.color.fg))
         btnPhone.setTextColor(color(if (mode == "phone") R.color.accent else R.color.fg))
         btnServers.setTextColor(color(if (mode == "dlna") R.color.accent else R.color.fg))
         sortRow.visibility = if (mode == "files") View.VISIBLE else View.GONE
@@ -651,11 +698,108 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun load() {
+        renderContinue()
         when (mode) {
             "files" -> loadFiles()
             "phone" -> loadPhone()
+            "movies", "shows" -> if (library == null || stack.size <= 1) loadLibrary() else renderLibrary()
             else -> loadDlna()
         }
+    }
+
+    private fun showLibrary(which: String) {
+        if (connectedBase == null) {
+            askServer()
+            return
+        }
+        mode = which
+        selected = -1
+        if (output.kind == "phone") silenceLocal()
+        sortRow.visibility = View.GONE
+        folderLine.visibility = View.GONE
+        markMode()
+        stack.clear()
+        stack.add(Crumb("", if (which == "movies") "Movies" else "Shows"))
+        library = null
+        renderPlayer()
+        renderSheet()
+        load()
+    }
+
+    private fun loadLibrary() {
+        val base = connectedBase ?: return
+        val seq = ++loadSeq
+        val cur = stack.lastOrNull()
+        crumb.text = stack.joinToString(" / ") { it.title }
+        show("Loading...")
+        val refresh = stack.size <= 1
+        io.execute {
+            try {
+                val page = NasClient.library(base, refresh)
+                ui {
+                    if (seq != loadSeq) return@ui
+                    library = page
+                    if (cur != null) renderLibrary()
+                }
+            } catch (e: Exception) {
+                ui { if (seq == loadSeq) show(e.message ?: "Could not read the library.") }
+            }
+        }
+    }
+
+    private fun renderLibrary() {
+        val page = library
+        crumb.text = stack.joinToString(" / ") { it.title }
+        sortRow.visibility = View.GONE
+        folderLine.visibility = View.GONE
+        if (page == null) return
+        if (!page.configured) {
+            rows = emptyList()
+            (list.adapter as BaseAdapter).notifyDataSetChanged()
+            show(page.error.ifBlank { "The file share is not configured on this server." })
+            return
+        }
+        val cur = stack.lastOrNull() ?: return
+        rows = when {
+            mode == "movies" && stack.size == 1 -> page.movies.map { movieRow(it) }
+            mode == "shows" && stack.size == 1 -> page.shows.mapIndexed { index, show ->
+                Row.Dir(show.title, "s:$index")
+            }
+            cur.key.startsWith("s:") && !cur.key.contains(":n:") -> {
+                val show = page.shows.getOrNull(cur.key.removePrefix("s:").toIntOrNull() ?: -1)
+                show?.seasons?.mapIndexed { index, season ->
+                    Row.Dir(season.label.ifBlank { "Season ${season.season}" }, cur.key + ":n:$index")
+                }.orEmpty()
+            }
+            cur.key.contains(":n:") -> {
+                val showIndex = cur.key.substringAfter("s:").substringBefore(":n:").toIntOrNull() ?: -1
+                val seasonIndex = cur.key.substringAfter(":n:").toIntOrNull() ?: -1
+                val season = page.shows.getOrNull(showIndex)?.seasons?.getOrNull(seasonIndex)
+                season?.episodes?.map { episodeRow(it) }.orEmpty()
+            }
+            else -> emptyList()
+        }
+        selected = -1
+        (list.adapter as BaseAdapter).notifyDataSetChanged()
+        show(if (rows.isEmpty()) "Nothing in this list." else "")
+    }
+
+    private fun movieRow(movie: LibraryMovie): Row.File {
+        val title = if (movie.year != null) movie.title + "  " + movie.year else movie.title
+        val shown = title.ifBlank { movie.name }
+        return fileRow(shown, movie.path, movie.id, shown)
+    }
+
+    private fun episodeRow(ep: LibraryEpisode): Row.File {
+        val label = ep.title.ifBlank { ep.name }
+        return fileRow(label, ep.path, ep.id, label)
+    }
+
+    private fun fileRow(label: String, path: String, id: String, title: String): Row.File {
+        val slash = path.lastIndexOf('/')
+        val dir = if (slash < 0) "" else path.substring(0, slash)
+        val name = if (slash < 0) path else path.substring(slash + 1)
+        return Row.File(FileItem(name, "file", "video", 0, id, emptyList(), FileInfo(title = title.ifBlank { label })), dir)
     }
 
     private fun loadDlna() {
@@ -735,7 +879,7 @@ class MainActivity : AppCompatActivity() {
                 if (item.kind == "video" && item.id.isNotEmpty()) {
                     selected = pos
                     (list.adapter as BaseAdapter).notifyDataSetChanged()
-                    sendFile(row)
+                    considerFile(row)
                 } else {
                     show(fileBlurb(item))
                 }
@@ -746,15 +890,28 @@ class MainActivity : AppCompatActivity() {
     /* ---- playback ---- */
 
     private fun play(entry: Entry) {
-        if (mode == "files") return
+        if (mode == "files" || mode == "movies" || mode == "shows") return
+        val ref = entry.id.ifBlank { entry.url }
+        val saved = progressMap[WatchProgress.key("dlna", ref)]
+        if (saved != null && (WatchProgress.inProgress(saved) || saved.watched)) {
+            askResume(saved) { beginPlay(entry, it) }
+        } else {
+            val at = if (saved != null && !saved.watched) saved.positionSec else savedSec(entry.url)
+            beginPlay(entry, at)
+        }
+    }
+
+    private fun beginPlay(entry: Entry, startAt: Double) {
         val url = FilesRemote.localPlaybackUrl("dlna", entry.url) ?: return
         show("")
         lastDlna = entry
         nowKey = url
+        val at = if (startAt.isFinite() && startAt > 0) startAt else 0.0
+        playingRef = PlayingRef("dlna", entry.id.ifBlank { entry.url }, entry.title, url, at, System.currentTimeMillis())
         if (output.kind == "phone") {
-            startLocal(entry)
+            startLocal(entry, at)
             val base = connectedBase
-            if (base != null) postOutput(base, output, entry, savedSec(url)) { }
+            if (base != null) postOutput(base, output, entry, at) { }
             return
         }
         silenceLocal()
@@ -780,7 +937,7 @@ class MainActivity : AppCompatActivity() {
         now.title = entry.title
         now.paused = false
         now.error = ""
-        now.pos = savedSec(url)
+        now.pos = at
         transportHoldUntil = System.currentTimeMillis() + 1500
         renderPlayer()
         val base = connectedBase
@@ -796,7 +953,8 @@ class MainActivity : AppCompatActivity() {
                     body.put("sub", sub)
                     body.put("mime", entry.mime)
                     body.put("mediaKind", if (entry.kind == "audio") "audio" else "video")
-                    body.put("start", savedSec(url))
+                    body.put("start", at)
+                    body.put("startAt", at)
                     body.put("target", output.kind)
                     NasClient.post(base, "/api/cmd", body.toString())
                     ui { if (seq == cmdSeq.get()) armWatch() }
@@ -805,11 +963,21 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         } else if (output.kind == "dlna") {
-            directCast(entry, savedSec(url))
+            directCast(entry, at)
         }
     }
 
-    private fun sendFile(row: Row.File) {
+    private fun considerFile(row: Row.File) {
+        val ref = joinRel(row.dir, row.item.name)
+        val saved = progressMap[WatchProgress.key("files", ref)]
+        if (saved != null && (WatchProgress.inProgress(saved) || saved.watched)) {
+            askResume(saved) { sendFile(row, it) }
+        } else {
+            sendFile(row, if (saved != null && !saved.watched) saved.positionSec else 0.0)
+        }
+    }
+
+    private fun sendFile(row: Row.File, startAt: Double = -1.0) {
         val item = row.item
         if (output.kind == "phone") {
             show("This phone will not play the file.")
@@ -825,19 +993,21 @@ class MainActivity : AppCompatActivity() {
             show("No TV page is connected. Open $base/tv in the TV browser. This phone will not play the file.")
             return
         }
-        val key = "files:" + joinRel(row.dir, item.name)
+        val ref = joinRel(row.dir, item.name)
+        val key = "files:" + ref
         nowKey = key
         val title = item.info?.title?.ifBlank { item.name } ?: item.name
+        val start = if (startAt >= 0) startAt else savedSec(key)
+        playingRef = PlayingRef("files", ref, title, "", start, System.currentTimeMillis())
         now.title = title
         now.paused = false
         now.error = ""
-        now.pos = savedSec(key)
+        now.pos = start
         transportHoldUntil = System.currentTimeMillis() + 1500
         renderPlayer()
         show("")
         val seq = cmdSeq.incrementAndGet()
         val target = output.kind
-        val start = savedSec(key)
         io.execute {
             try {
                 val cmd = FilesRemote.command(item.id, target, start)
@@ -988,9 +1158,9 @@ class MainActivity : AppCompatActivity() {
             pullLocal()
             return
         }
-        if (now.title.isEmpty() && mode == "files") {
+        if (now.title.isEmpty() && (mode == "files" || mode == "movies" || mode == "shows")) {
             val row = rows.getOrNull(selected) as? Row.File ?: return
-            sendFile(row)
+            considerFile(row)
             return
         }
         now.paused = !now.paused
@@ -1017,12 +1187,14 @@ class MainActivity : AppCompatActivity() {
             silenceLocal()
             now = Now()
             nowKey = ""
+            playingRef = null
             renderPlayer()
             connectedBase?.let { remoteCmd(JSONObject().put("cmd", "stop").toString()) }
             return
         }
         now = Now()
         nowKey = ""
+        playingRef = null
         watching = false
         watchGen++
         transportHoldUntil = System.currentTimeMillis() + 1500
@@ -1150,6 +1322,7 @@ class MainActivity : AppCompatActivity() {
             now.error = ""
             now.ended = snap.state == "STOPPED" && snap.dur > 0 && snap.pos >= snap.dur - 1.5
             if (nowKey.isNotEmpty()) storeSec(nowKey, now.pos, now.dur)
+            notePlayback(now.pos, now.dur)
             if (now.ended && nowKey.isNotEmpty()) prefs.edit().remove(posKey(nowKey)).apply()
         }
         if (snap.volume != null && VolumeHold.showPolled(System.currentTimeMillis(), volumeHoldUntil, volumeDragging)) {
@@ -1185,6 +1358,7 @@ class MainActivity : AppCompatActivity() {
                 error = st.error, volume = vol, transport = st.transport,
             )
             if (nowKey.isNotEmpty()) storeSec(nowKey, st.pos, st.dur)
+            notePlayback(st.pos, st.dur)
             if (st.ended && nowKey.isNotEmpty()) prefs.edit().remove(posKey(nowKey)).apply()
         }
         if (st.outputName.isNotEmpty() && output.kind == st.output && st.output == "dlna") {
@@ -1218,7 +1392,7 @@ class MainActivity : AppCompatActivity() {
 
     /* ---- local player, DLNA only ---- */
 
-    private fun startLocal(entry: Entry) {
+    private fun startLocal(entry: Entry, startSec: Double? = null) {
         val url = FilesRemote.localPlaybackUrl("dlna", entry.url) ?: return
         val own = localItems[entry.id]
         if (own == null) {
@@ -1244,7 +1418,7 @@ class MainActivity : AppCompatActivity() {
         }
         nowKey = url
         lastDlna = entry
-        val startMs = prefs.getLong(posKey(url), 0L)
+        val startMs = if (startSec != null) (startSec * 1000).toLong() else prefs.getLong(posKey(url), 0L)
         p.setMediaItem(item.build(), startMs)
         p.prepare()
         p.playWhenReady = true
@@ -1294,6 +1468,7 @@ class MainActivity : AppCompatActivity() {
             if (nowKey.isNotEmpty()) prefs.edit().remove(posKey(nowKey)).apply()
         } else if (nowKey.isNotEmpty()) {
             storeMs(nowKey, p.currentPosition, d)
+            notePlayback(now.pos, now.dur)
         }
         renderPlayer()
     }
@@ -1449,6 +1624,144 @@ class MainActivity : AppCompatActivity() {
         if (VolumeHold.showPolled(System.currentTimeMillis(), volumeHoldUntil, volumeDragging)) {
             volume.progress = now.volume ?: 50
         }
+        syncCastNotice()
+    }
+
+    /* ---- continue watching and the cast notification ---- */
+
+    private data class PlayingRef(
+        val source: String,
+        val id: String,
+        val title: String,
+        val url: String,
+        val startAt: Double,
+        val started: Long,
+    )
+
+    private fun loadProgress() {
+        progressMap.clear()
+        for (entry in WatchProgress.decode(prefs.getString("progress", "").orEmpty())) {
+            progressMap[entry.key] = entry
+        }
+    }
+
+    private fun saveProgress() {
+        prefs.edit().putString("progress", WatchProgress.encode(progressMap.values)).apply()
+    }
+
+    private fun askNotifications() {
+        if (Build.VERSION.SDK_INT < 33) return
+        val granted = checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!granted) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 41)
+    }
+
+    private fun notePlayback(pos: Double, dur: Double) {
+        val ref = playingRef ?: return
+        if (pos < 1 && ref.startAt > WatchProgress.CONTINUE_AFTER && System.currentTimeMillis() - ref.started < 8000) return
+        val key = WatchProgress.key(ref.source, ref.id)
+        progressMap[key] = WatchProgress.note(
+            progressMap[key], ref.source, ref.id, ref.title, ref.url, pos, dur, System.currentTimeMillis(),
+        )
+        saveProgress()
+        renderContinue()
+    }
+
+    private fun renderContinue() {
+        if (!::continueRow.isInitialized) return
+        val items = WatchProgress.continuing(progressMap.values)
+        val sig = items.joinToString("|") { it.key }
+        continueBox.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
+        if (sig == continueSig && continueRow.childCount == items.size) return
+        continueSig = sig
+        continueRow.removeAllViews()
+        for (entry in items) {
+            val button = Button(this)
+            button.text = (entry.title.ifBlank { "Video" }) + "\n" + WatchProgress.stoppedAt(entry.positionSec)
+            button.setOnClickListener { askResume(entry) { resumeProgress(entry, it) } }
+            continueRow.addView(button)
+        }
+    }
+
+    private fun askResume(entry: WatchProgress.Entry, onPlay: (Double) -> Unit) {
+        val resume = "Resume (" + WatchProgress.clock(entry.positionSec) + ")"
+        AlertDialog.Builder(this)
+            .setTitle(entry.title.ifBlank { "Continue" })
+            .setMessage(WatchProgress.stoppedAt(entry.positionSec))
+            .setPositiveButton(resume) { _, _ -> onPlay(entry.positionSec) }
+            .setNegativeButton("Play from start") { _, _ -> onPlay(0.0) }
+            .setNeutralButton(if (entry.watched) "Mark unwatched" else "Mark watched") { _, _ ->
+                val key = entry.key.ifBlank { WatchProgress.key(entry.source, entry.ref) }
+                val current = progressMap[key] ?: entry.copy(key = key)
+                progressMap[key] = WatchProgress.mark(current, !current.watched, System.currentTimeMillis())
+                saveProgress()
+                continueSig = ""
+                renderContinue()
+            }
+            .show()
+    }
+
+    private fun resumeProgress(entry: WatchProgress.Entry, startAt: Double) {
+        if (entry.source == "dlna") {
+            if (entry.url.isBlank()) {
+                show("Play that item from the server list again.")
+                return
+            }
+            beginPlay(Entry(false, entry.ref, entry.title.ifBlank { "Video" }, entry.url), startAt)
+            return
+        }
+        val base = connectedBase
+        if (base == null) {
+            show("Connect a NasTV server. This phone will not play the file.")
+            return
+        }
+        val known = findLibraryId(entry.ref)
+        if (known.isNotEmpty()) {
+            sendFile(fileRow(entry.title, entry.ref, known, entry.title), startAt)
+            return
+        }
+        val slash = entry.ref.lastIndexOf('/')
+        val dir = if (slash < 0) "" else entry.ref.substring(0, slash)
+        val name = if (slash < 0) entry.ref else entry.ref.substring(slash + 1)
+        io.execute {
+            try {
+                val page = NasClient.files(base, dir, "name", false)
+                val item = page.items.firstOrNull { it.name == name && it.id.isNotEmpty() }
+                ui {
+                    if (item == null) show("That file is not in the share anymore.")
+                    else sendFile(Row.File(item, dir), startAt)
+                }
+            } catch (e: Exception) {
+                ui { show(e.message ?: "Could not open the file.") }
+            }
+        }
+    }
+
+    private fun findLibraryId(path: String): String {
+        val page = library ?: return ""
+        page.movies.firstOrNull { it.path == path }?.let { return it.id }
+        for (show in page.shows) {
+            for (season in show.seasons) {
+                season.episodes.firstOrNull { it.path == path }?.let { return it.id }
+            }
+        }
+        return ""
+    }
+
+    private fun syncCastNotice() {
+        val casting = output.kind == "dlna" || (output.kind == "tv" && connectedBase != null)
+        val active = casting && now.title.isNotEmpty() && !now.ended
+        if (!active) {
+            if (castShown.isNotEmpty()) {
+                castShown = ""
+                CastSessionService.dismiss(this)
+            }
+            return
+        }
+        val token = now.title + "|" + output.name + "|" + (!now.paused)
+        if (token == castShown) return
+        castShown = token
+        CastSessionService.show(this, now.title, output.name.ifBlank { "TV" }, !now.paused)
     }
 
     /* ---- helpers ---- */

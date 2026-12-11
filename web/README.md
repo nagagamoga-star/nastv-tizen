@@ -21,7 +21,11 @@ The bottom bar is the remote. **Play on** lists three kinds of output:
 - **A DLNA MediaRenderer** — any television the server found with SSDP. Refresh keeps the rows that are already listed until the new scan finishes. The active output stays at the top. The last 32 outputs you actually pick are remembered in the browser and sorted by how often and how recently you used them.
 - **This phone** — plays a DLNA item in this browser. It is not available for Files. The phone does not download or play a Files video, including when no screen is connected.
 
-Files playback sends `{ cmd: "load", source: "files", id, target }` and nothing else. The server builds `http://<lan-host>:<port>/api/media/<id>` for a renderer, or tells the `/tv` page to request that same path. A sibling `.srt` is WebVTT for the browser and `sec:CaptionInfoEx` for a renderer. Details, format limits, and both manual checklists are in [docs/PLAYBACK.md](../docs/PLAYBACK.md).
+**Movies** and **Shows** sit beside **Files**. They are the same share, grouped from the filename (`S01E02`, `1x02`, `Season 1` / `Episode 2`, `Specials`). A `.nfo` or `.json` sidecar wins when it is present. `GET /api/library` scans once and again when `?refresh=1`. Sample clips and system folders are skipped. Nothing is looked up online.
+
+**Continue watching** is kept in this browser. An item past 30 seconds and under about 90% shows "Stopped at mm:ss". Resume sends `startAt` with the load command. Play from start sends `0`. Crossing about 90% marks it watched. The phone still does not play a Files video.
+
+Files playback sends `{ cmd: "load", source: "files", id, target, startAt }` and nothing else. `startAt` is optional. The older `start` field is still accepted. The server builds `http://<lan-host>:<port>/api/media/<id>` for a renderer, or tells the `/tv` page to request that same path. A sibling `.srt` is WebVTT for the browser and `sec:CaptionInfoEx` for a renderer. Details, format limits, and both manual checklists are in [docs/PLAYBACK.md](../docs/PLAYBACK.md).
 
 On a keyboard, the controller page uses Space for play/pause, Left for −10s, Right for +30s, Up and Down for volume, Esc to stop, and `?` for the shortcut card. Keys are ignored while typing in a field. The page follows the system light or dark setting.
 

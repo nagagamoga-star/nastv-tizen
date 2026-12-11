@@ -6,6 +6,7 @@ const http = require('http');
 const { server, parseDidl, srtToVtt, startSsdpResponder, NASTV_ST } = require('../server.js');
 const { runShareTests, runShareHttp } = require('./share.test.js');
 const { runMediaTests } = require('./media.test.js');
+const { runLibraryTests, runLibraryHttp } = require('./library.test.js');
 
 function esc(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
 
@@ -84,6 +85,7 @@ function sseReader(url) {
 
 (async () => {
   await runShareTests();
+  await runLibraryTests();
 
   // unit: parser and subtitle conversion
   const items = parseDidl(ROOT.split('__NAS__').join('1'));
@@ -163,6 +165,7 @@ function sseReader(url) {
   }
 
   await runShareHttp(base);
+  await runLibraryHttp(base);
   await runMediaTests(base);
 
   const { spawnSync } = require('child_process');

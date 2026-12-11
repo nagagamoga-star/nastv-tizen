@@ -48,7 +48,13 @@ button.on { background: var(--accent-dim); border-color: transparent; color: var
 input { background: var(--input); border: 1px solid var(--line); border-radius: 10px; padding: 10px; min-width: 0; }
 h1 { font-size: 18px; font-weight: 650; letter-spacing: -0.03em; margin: 0; flex: 1; }
 h2 { font-size: 16px; margin: 0; letter-spacing: -0.02em; }
-header { display: flex; align-items: center; gap: 8px; padding: 14px 16px 8px; position: sticky; top: 0; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(12px); z-index: 5; }
+header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 14px 16px 8px; position: sticky; top: 0; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(12px); z-index: 5; }
+.continue { padding: 0 16px 10px; }
+.continue-label { color: var(--muted); font-size: 12px; letter-spacing: 0.04em; text-transform: uppercase; margin: 0 0 6px; }
+.continue-row { display: flex; gap: 8px; overflow-x: auto; }
+.continue-row button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; flex: 0 0 auto; max-width: 220px; text-align: left; }
+.continue-row small { color: var(--muted); font-size: 12px; }
+.ask-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 header button { background: transparent; }
 section, nav { padding: 8px 16px; }
 .row { display: flex; align-items: center; gap: 8px; margin: 8px 0; }

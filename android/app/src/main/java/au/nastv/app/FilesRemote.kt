@@ -15,7 +15,7 @@ object FilesRemote {
     }
 
     fun command(id: String, target: String, startSec: Double): String {
-        if (id.isBlank()) throw IllegalArgumentException("invalid playback request")
+        if (id.isBlank() || id.contains("://")) throw IllegalArgumentException("invalid playback request")
         val kind = when (target) {
             "local", "phone" -> throw IllegalArgumentException("files cannot play on this phone")
             "tv", "dlna" -> target
@@ -26,7 +26,8 @@ object FilesRemote {
         }
         val start = if (startSec.isFinite() && startSec > 0) startSec else 0.0
         val body = "{\"cmd\":\"load\",\"source\":\"files\",\"id\":" + jsonString(id) +
-            ",\"target\":" + jsonString(kind) + ",\"start\":" + num(start) + "}"
+            ",\"target\":" + jsonString(kind) + ",\"start\":" + num(start) +
+            ",\"startAt\":" + num(start) + "}"
         check(!body.contains("\"url\""))
         return body
     }

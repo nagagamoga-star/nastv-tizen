@@ -26,4 +26,18 @@ Titles, posters, and episode details are read from metadata files and artwork al
 
 ## 6. Streaming to the TV browser
 
-Files playback streams the chosen video from the share to the Samsung TV browser. The phone only sends the command. The design, the format limits, and the manual TV checklist are in [PLAYBACK.md](PLAYBACK.md). There is no transcoder. Handing a file to a TV that is itself a DLNA renderer is still not built, and it still would not need a casting library.
+Files playback streams the chosen video from the share to the Samsung TV browser. The phone only sends the command. The design, the format limits, and the manual TV checklist are in [PLAYBACK.md](PLAYBACK.md). There is no transcoder.
+
+## 7. Casting to a DLNA renderer
+
+The same Files rule now reaches a television that is already a DLNA MediaRenderer. The phone sends `{ cmd: "load", source: "files", id, target }`. It does not send a URL or a path. The server builds `http://<lan-host>:<port>/api/media/<id>` from a private interface address the set can open, then calls `SetAVTransportURI` and `Play` itself. Pause, seek (`REL_TIME`), and volume are the same SOAP service. A sibling `.srt` is offered as `sec:CaptionInfoEx`. The phone still does not download or play the file.
+
+Discovery is the SSDP search the server already did for a MediaServer, repeated for `urn:schemas-upnp-org:device:MediaRenderer:1`. The description XML yields `AVTransport` and `RenderingControl` control URLs. Every one of those URLs is checked with `assertLan` before use. There is still no casting library and no new package. Node's UDP socket and `fetch` are enough, because DLNA control is SOAP over HTTP.
+
+Google Cast is deferred on purpose. Cast discovery is mDNS, and Cast playback is the Cast v2 channel: TLS plus a private message protocol. That is a library, or a large protocol stack, for a job DLNA already does on the sets this project cares about. It can be a later choice. It is not required to hand a file to a TV.
+
+## 8. The phone page and the CLI
+
+The phone page keeps one slim bar: what is playing, the transport controls, and **Play on**. That menu lists the TV browser (`/tv`) with its live online or offline state, each discovered MediaRenderer, and **This phone**. This phone is only for a DLNA item. Files stays disabled there, and the page still will not play a Files video. The active output stays first. The last 32 explicit choices in `localStorage` then order the rest by how often and how recently they were picked. The bar follows the system light or dark setting. There is no theme switch.
+
+`web/nastv.js` is a small CLI against a server that is already running. `NASTV_URL` defaults to `http://127.0.0.1:8080` on that machine. It can list devices, show what is playing, and send pause, stop, seek, and volume.

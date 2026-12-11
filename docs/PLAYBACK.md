@@ -1,6 +1,6 @@
 # Files playback on the Samsung TV
 
-This is the assessment of `main` after the read-only file explorer (PR #1), and the playback design that landed on top of it. Automated tests in this change do not prove that a Samsung TV can decode a file. The manual checklist at the bottom is the only TV check, and it has not been run here.
+This is the assessment of `main` after the read-only file explorer (PR #1), and the playback design that landed on top of it. The phone page now uses the **Play on** bar instead of the old "TV connected" chip. The Files command is still an id, not a URL. Automated tests do not prove that a Samsung TV can decode a file. The manual checklists at the bottom are the only TV checks, and they have not been run here.
 
 ## What main already did
 
@@ -137,6 +137,31 @@ Do this on a real TV, on the home LAN, with the port not forwarded. Write pass o
    - a video that has a same-named `.srt` beside it, and whether the words appear on the TV
 9. While a file is playing, confirm the TV page and the phone do not show a filesystem path, a WebDAV address, or a password.
 10. If the TV shows "format or codec not supported", leave it. Do not expect the phone to play that file.
+
+## DLNA MediaRenderer
+
+The TV browser is one screen. A television that advertises `urn:schemas-upnp-org:device:MediaRenderer:1` is another. The phone picks it in **Play on**. The server then speaks SOAP to that set. The phone is still only the remote.
+
+For a Files video the command stays `{ cmd: "load", source: "files", id, target: "dlna" }`. A URL or a path in that command is rejected. The server resolves the id, then sends `SetAVTransportURI` with `http://<lan-host>:<port>/api/media/<id>` and DIDL-Lite whose `protocolInfo` says the server can satisfy a byte range (`DLNA.ORG_OP=01`). If a sibling `.srt` matched, the DIDL also carries `sec:CaptionInfoEx` and `sec:CaptionInfo` pointing at `/api/media/<id>/caption.srt`. That response is the original subtitle text, not WebVTT. The TV browser still uses the WebVTT track. Seek is `Seek` with `Unit` `REL_TIME`. Volume is `RenderingControl` `SetVolume` on the Master channel. While that renderer is the active output, the server polls position and transport about once a second and forwards them on the same SSE stream the TV browser already used, so every open controller shows the same place in the file.
+
+A DLNA browse item is different. Its media address is already an HTTP URL on the NAS. The server checks `assertLan` and passes that URL through. It does not copy the file. **This phone** can play that DLNA URL in the phone browser. It cannot play a Files video. Switching Play on moves the current item when the target is allowed to play it: Files can move between the TV browser and a renderer, and it stops rather than fall back to the phone.
+
+Google Cast is not implemented. See [PLAN.md](PLAN.md).
+
+## Manual DLNA renderer checklist (Samsung TV)
+
+Do this on a real set, on the home LAN, with the port not forwarded. Write pass or fail next to each line. Passing `node test/test.js` does not play a file on a television. The mock renderer in the tests checks the SOAP conversation only.
+
+1. On a computer on the LAN, run `node server.js` in `web/`. Note the printed phone address.
+2. On the phone, open that address. Open **Play on**. Tap the refresh control. The Samsung TV should appear by the name it advertises (for example a living-room name), not only as "TV browser".
+3. Leave the Samsung browser closed for this pass. Select the renderer. In Files, open an MP4 that is H.264 with AAC. The picture should appear on the TV. The phone should stay on the remote. It must not start its own video.
+4. On the phone: pause, play, seek with the bar, seek −10s and +30s, then stop. Each one should happen on the TV. This is `Pause`, `Play`, and `Seek` with `REL_TIME` on `AVTransport`.
+5. Move the volume control and release it. The TV volume should change (`SetVolume`, Master channel) and should not jump back for a few seconds.
+6. Repeat with a video that has a same-named `.srt` beside it. Note whether the words appear. The server sends that file as `sec:CaptionInfoEx` / `sec:CaptionInfo` (`sec:type="srt"`). A fail here is still a useful result.
+7. Switch **Play on** to **TV browser** while the file is playing, with `/tv` open in the Samsung browser. Playback should leave the renderer and continue in the browser. Switch back to the renderer and confirm the browser stops.
+8. In Files, open **Play on** and try **This phone**. It should be unavailable, and the phone must not play the file.
+9. In the DLNA library (not Files), **This phone** should play that item. Confirm a Files video still does not.
+10. While the renderer is playing, confirm the phone does not show a filesystem path, a WebDAV address, or a password.
 
 ## Known limitations
 

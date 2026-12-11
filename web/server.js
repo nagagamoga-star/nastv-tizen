@@ -910,7 +910,7 @@ function startSsdpResponder(httpPort, ssdpPort) {
     const reply = ssdpReply(msg, rinfo, httpPort);
     if (reply) sock.send(reply, rinfo.port, rinfo.address);
   });
-  sock.bind(ssdpPort || 1900, () => {
+  sock.bind(ssdpPort === undefined ? 1900 : ssdpPort, () => {
     try { sock.addMembership('239.255.255.250'); } catch (e) { /* no multicast on this interface */ }
   });
   return sock;

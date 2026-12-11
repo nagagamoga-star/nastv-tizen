@@ -105,10 +105,10 @@ class LocalAndFinderTest {
 
     @Test
     fun finderTargetsAndParsing() {
-        val t = NasTvFinder.sweepTargets("192.168.1.23")
+        val t = NasTvFinder.sweepTargets("10.0.0.23")
         assertEquals(253, t.size)
-        assertFalse(t.contains("http://192.168.1.23:8080"))
-        assertTrue(t.contains("http://192.168.1.1:8080"))
+        assertFalse(t.contains("http://10.0.0.23:8080"))
+        assertTrue(t.contains("http://10.0.0.1:8080"))
         assertTrue(NasTvFinder.sweepTargets(null).isEmpty())
         assertTrue(NasTvFinder.sweepTargets("not an ip").isEmpty())
         assertTrue(NasTvFinder.isNasTv("{\"app\":\"nastv\",\"port\":8080}"))

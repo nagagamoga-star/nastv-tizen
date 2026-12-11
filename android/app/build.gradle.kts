@@ -11,8 +11,20 @@ android {
         applicationId = "au.nastv.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 2
+        // Rises with every CI run so a newer build always counts as an update.
+        versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1) + 100
         versionName = "0.3.0"
+    }
+
+    // One fixed key for every build, so a new APK installs over the old one.
+    // The key is public on purpose: this is for sideloading, not for a store.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = rootProject.file("nastv-sideload.keystore")
+            storePassword = "nastv-sideload"
+            keyAlias = "nastv"
+            keyPassword = "nastv-sideload"
+        }
     }
 
     buildTypes {

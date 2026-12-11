@@ -19,7 +19,7 @@ Connect the app to a computer running `web/` with an address like `http://192.16
 ## Install
 Download `NasTV-android-debug.apk` from the android-latest pre-release on the Releases page (or the `NasTV-android-debug` artifact of a Build run). Copy it to the device and open it, allowing installs from that source. On Android TV, use a file manager app or `adb install NasTV-android-debug.apk`.
 
-The APK is debug-signed with a key generated on the build machine. Each build has a different signature, so install a newer build by uninstalling the old one first (resume positions are lost).
+Every build is signed with the fixed key `nastv-sideload.keystore` in this folder, and its version code rises with each build, so a new APK installs over an older one and keeps your settings. The key is public on purpose (anyone could build an APK that updates yours), which is acceptable for sideloading and not for a store. Builds made before this change used a different key: uninstall that one once, then updates work.
 
 ## Build yourself
 Android Studio: open the `android/` folder. Command line: `./gradlew testDebugUnitTest assembleDebug` with JDK 17 and the Android SDK (platform 34). Output: `app/build/outputs/apk/debug/`.

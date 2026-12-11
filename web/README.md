@@ -69,3 +69,6 @@ The media address the TV requests is `/api/media/<id>`. The id is not a filesyst
 - MP4 with H.264 and AAC is the baseline. MKV, HEVC, DTS, and external subtitles showing on the TV are unverified. Samsung's 2025 and 2026 specifications say DTS is not supported. The TV page shows a format or decode error, and the phone does not play the file instead. Sources and the manual checklist are in [docs/PLAYBACK.md](../docs/PLAYBACK.md).
 - The TV browser may block autoplay with sound the first time. Samsung documents the `autoplay` attribute as supported, and the TV page still shows "Press OK to start playback" if `play()` is rejected. That prompt is on the TV.
 - Discovery needs UDP multicast to work between the server and the NAS. On a wired computer next to the NAS this is normally fine. If Scan finds nothing, enter the NAS IP, for example `192.168.1.10`.
+
+## Android
+The Android app can use this server as a remote. It stores the server address on the phone. Files playback from the app is the same `/api/cmd` load, with `target` of `tv` or `dlna`, and the phone does not play the file. `GET /api/renderers` fills the Play on list beside the renderers the phone found itself. Without this server, the app can still hand a DLNA item to a renderer on the LAN.

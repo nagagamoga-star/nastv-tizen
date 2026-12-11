@@ -27,7 +27,11 @@ data class Entry(
     val url: String = "",
     val size: Long = 0,
     val sub: String? = null,
+    val mime: String = "",
+    val kind: String = "video",
 )
+
+data class Scan(val servers: List<Server>, val renderers: List<Renderer>)
 
 /** Minimal UPnP/DLNA MediaServer client: SSDP discovery, ContentDirectory Browse, DIDL-Lite parsing. */
 object Upnp {
@@ -56,25 +60,13 @@ object Upnp {
         }
     }
 
-    fun describe(location: String): Server? {
-        val doc = parseBytes(httpGet(location))
-        val root = doc.documentElement
-        val urlBase = text(root, "URLBase")?.trim().orEmpty()
-        val base = if (urlBase.isNotEmpty()) urlBase else location
-        val services = doc.getElementsByTagName("service")
-        for (i in 0 until services.length) {
-            val s = services.item(i) as Element
-            val st = text(s, "serviceType")?.trim() ?: continue
-            if (st.contains(":service:ContentDirectory:", ignoreCase = true)) {
-                val ctlPath = text(s, "controlURL")?.trim() ?: continue
-                val ctl = URL(URL(base), ctlPath).toString()
-                val host = URL(location).host
-                val name = text(root, "friendlyName")?.trim().orEmpty().ifEmpty { host }
-                return Server(name, ctl, st, host)
-            }
-        }
-        return null
+    fun describeDevice(location: String): Described {
+        val safe = Lan.assertLan(location)
+        val xml = String(httpGet(safe.toString()), Charsets.UTF_8)
+        return UpnpXml.parseDescription(xml, safe.toString())
     }
+
+    fun describe(location: String): Server? = describeDevice(location).server
 
     fun probe(host: String, port: Int): Server? {
         for (p in DESC_PATHS) {
@@ -88,8 +80,8 @@ object Upnp {
         return null
     }
 
-    /** SSDP M-SEARCH for MediaServers, then fetch each device description. Blocking: call off the UI thread. */
-    fun discover(ctx: Context, listenMs: Int = 3000): List<Server> {
+    /** SSDP M-SEARCH for MediaServers and MediaRenderers. Blocking: call off the UI thread. */
+    fun discover(ctx: Context, listenMs: Int = 3000): Scan {
         val wifi = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
         val lock = wifi.createMulticastLock("nastv").apply {
             setReferenceCounted(false)
@@ -101,8 +93,10 @@ object Upnp {
             sock.reuseAddress = true
             sock.bind(InetSocketAddress(0))
             sock.soTimeout = 400
-            val msg = ("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\n" +
-                "MX: 2\r\nST: urn:schemas-upnp-org:device:MediaServer:1\r\n\r\n").toByteArray()
+            val messages = listOf(
+                UpnpXml.ssdpSearchMessage(UpnpXml.MEDIA_SERVER).toByteArray(),
+                UpnpXml.ssdpSearchMessage(UpnpXml.MEDIA_RENDERER).toByteArray(),
+            )
             val group = InetAddress.getByName("239.255.255.250")
             val re = Regex("(?im)^location:\\s*(.+)$")
             val buf = ByteArray(2048)
@@ -111,10 +105,12 @@ object Upnp {
             while (System.currentTimeMillis() < end) {
                 val now = System.currentTimeMillis()
                 if (now - lastSend > 1000) {
-                    try {
-                        sock.send(DatagramPacket(msg, msg.size, group, 1900))
-                    } catch (_: Exception) {
-                        // network may be down; keep listening until timeout
+                    for (msg in messages) {
+                        try {
+                            sock.send(DatagramPacket(msg, msg.size, group, 1900))
+                        } catch (_: Exception) {
+                            // network may be down; keep listening until timeout
+                        }
                     }
                     lastSend = now
                 }
@@ -130,15 +126,18 @@ object Upnp {
         } finally {
             lock.release()
         }
-        val out = LinkedHashMap<String, Server>()
+        val servers = LinkedHashMap<String, Server>()
+        val renderers = LinkedHashMap<String, Renderer>()
         for (loc in locations) {
             try {
-                describe(loc)?.let { out[it.ctl] = it }
+                val page = describeDevice(loc)
+                page.server?.let { servers.putIfAbsent(it.ctl, it) }
+                page.renderer?.let { renderers.putIfAbsent(it.av, it) }
             } catch (_: Exception) {
-                // skip devices that do not answer
+                // skip devices that do not answer, or that are not on the LAN
             }
         }
-        return out.values.toList()
+        return Scan(servers.values.toList(), renderers.values.toList())
     }
 
     private fun browseOnce(s: Server, id: String, start: Int, count: Int): Triple<String, Int, Int> {
@@ -203,6 +202,7 @@ object Upnp {
             val cls = text(e, "upnp:class").orEmpty()
             if (!cls.contains("videoItem") && !cls.contains("audioItem")) continue
             var media: String? = null
+            var mimeChosen = ""
             var size = 0L
             var sub: String? = null
             val res = e.getElementsByTagName("res")
@@ -214,6 +214,7 @@ object Upnp {
                 if (mime.startsWith("video/") || mime.startsWith("audio/")) {
                     if (media == null) {
                         media = url
+                        mimeChosen = mime
                         size = r.getAttribute("size").toLongOrNull() ?: 0L
                     }
                 } else if (sub == null && (SUB_MIME.containsMatchIn(mime) || SUB_URL.containsMatchIn(url))) {
@@ -224,7 +225,10 @@ object Upnp {
                 val cap = (text(e, "sec:CaptionInfoEx") ?: text(e, "sec:CaptionInfo"))?.trim()
                 if (cap != null && cap.startsWith("http")) sub = cap
             }
-            if (media != null) out.add(Entry(false, id, title, media, size, sub))
+            if (media != null) {
+                val video = cls.contains("videoItem")
+                out.add(Entry(false, id, title, media, size, sub, mimeChosen, if (video) "video" else "audio"))
+            }
         }
         return out
     }

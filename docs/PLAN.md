@@ -2,7 +2,7 @@
 
 NasTV is a small LAN browser for a home NAS. It should list every file, sort it, and show subtitles and media info that already sit beside the videos. Streaming and casting come later. It is not a full media centre, and it should not grow features it does not need.
 
-New work goes into `web/` only. The Android app and the Samsung app stay thin clients of what is already there, so the same feature is not built three times. Do not add a dependency unless the job cannot be done with Node itself.
+The file share and the TV-browser player live in `web/`. The Android app is a remote for that server, and it can hand a DLNA item to a renderer without the server. The Samsung app stays a DLNA browser. Do not add a dependency unless the job cannot be done with Node itself, and do not add a casting library.
 
 ## 1. Privacy tidy-up
 
@@ -41,3 +41,9 @@ Google Cast is deferred on purpose. Cast discovery is mDNS, and Cast playback is
 The phone page keeps one slim bar: what is playing, the transport controls, and **Play on**. That menu lists the TV browser (`/tv`) with its live online or offline state, each discovered MediaRenderer, and **This phone**. This phone is only for a DLNA item. Files stays disabled there, and the page still will not play a Files video. The active output stays first. The last 32 explicit choices in `localStorage` then order the rest by how often and how recently they were picked. The bar follows the system light or dark setting. There is no theme switch.
 
 `web/nastv.js` is a small CLI against a server that is already running. `NASTV_URL` defaults to `http://127.0.0.1:8080` on that machine. It can list devices, show what is playing, and send pause, stop, seek, and volume.
+
+## 9. Android
+
+The Android app uses the same Play on bar. **TV browser** (`/tv`) shows online or offline from `/api/events` once the phone has been pointed at the server (`http://192.168.1.10:8080` is the shape of that address, stored only on the phone). Renderers found by the phone's own SSDP search are listed with the ones from `/api/renderers`, one row per control URL. **This phone** plays a DLNA item in ExoPlayer and is disabled for Files.
+
+A Files video posts `{ cmd: "load", source: "files", id, target }` and nothing else. `target` is `tv` or `dlna`. The phone does not download or play that file. With no NasTV server, the same app still browses DLNA and sends `SetAVTransportURI` itself, then polls the renderer about once a second. The last 32 explicit Play on choices are kept in `SharedPreferences` and order the list the same way as the phone page. The screen follows the system light or dark theme. There is no theme switch and no casting SDK.

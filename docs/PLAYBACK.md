@@ -4,7 +4,7 @@ This is the assessment of `main` after the read-only file explorer (PR #1), and 
 
 ## What main already did
 
-NasTV is three LAN-only clients. New work stays in `web/`. The Android and Tizen apps still browse DLNA only.
+NasTV is three LAN-only clients. The file share and the TV-browser player stay in `web/`. The Android app can connect to this server as a remote and follows the same Files rule: it sends `{ cmd: "load", source: "files", id, target }` and does not play the file. It can also hand a DLNA item to a renderer without this server. The Tizen app still browses DLNA only.
 
 The Node server (`web/server.js`, no packages) does four jobs:
 

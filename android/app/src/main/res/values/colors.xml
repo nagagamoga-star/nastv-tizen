@@ -1,8 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg">#0B1220</color>
-    <color name="fg">#E6EDF7</color>
-    <color name="muted">#8EA0C4</color>
-    <color name="amber">#FBBF24</color>
-    <color name="sel">#662F5BD2</color>
-    <color name="div">#16223B</color>
+    <color name="bg">#F4F6F8</color>
+    <color name="fg">#1C2430</color>
+    <color name="muted">#5C6B7C</color>
+    <color name="warn">#92400E</color>
+    <color name="accent">#0F766E</color>
+    <color name="accent_ink">#F3FFFC</color>
+    <color name="accent_dim">#1F0F766E</color>
+    <color name="sel">#1F0F766E</color>
+    <color name="div">#14141C28</color>
+    <color name="line">#1F141C28</color>
+    <color name="bar">#FFFFFF</color>
+    <color name="elev">#FFFFFF</color>
 </resources>

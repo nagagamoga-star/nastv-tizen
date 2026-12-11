@@ -8,7 +8,7 @@ NasTV is a lean alternative to BubbleUPnP: a simple file explorer that can show 
 
 ## Constraints
 
-- New features go in `web/` only. Do not copy them into the Android or Samsung apps.
+- The file share and the TV-browser player stay in `web/`. The Android app is a remote for that server, and it can also hand a DLNA item to a DLNA renderer when the server is not running. Do not copy the file explorer into the Samsung app.
 - No unnecessary dependencies. The web server stays plain Node.
 - LAN only. Do not add accounts, and do not expose the server to the internet.
 - Do not put the owner's hardware, share names, serials, device ids, or real LAN addresses in the repo. Say "a home NAS", and use a placeholder such as `192.168.1.10`. Leave the copyright name in `LICENSE` as it is. Do not rewrite git history to scrub old commits.
@@ -19,8 +19,8 @@ NasTV is a lean alternative to BubbleUPnP: a simple file explorer that can show 
 
 ## Current state
 
-- `web/`, `android/`, and `tizen/` still browse through DLNA. Some NAS DLNA servers hide `.mkv` and subtitle files. Ports worth trying are 9000, 50001, and 8200.
+- `web/`, `android/`, and `tizen/` browse through DLNA. Some NAS DLNA servers hide `.mkv` and subtitle files. Ports worth trying are 9000, 50001, and 8200.
 - `web/` also has a read-only file explorer. It reads a folder the computer has mounted, or a WebDAV collection if `url` is set and `path` is empty. See `web/README.md` and `docs/PLAN.md`.
 - Each folder can be sorted by name (natural episode order), date, or size. An `.srt` beside a video is matched by filename. Titles, posters, and episode details come from `.nfo` or `.json` sidecars and image files already in the folder.
-- Files playback streams that video from the NasTV server to the `/tv` page, or to a DLNA MediaRenderer the phone picked in **Play on**. The phone sends an opaque id. The server builds the media address. The phone does not play the file. See `docs/PLAYBACK.md`. DLNA browsing can still play on the phone. Online subtitles and online metadata scraping are not built. Google Cast is not built; DLNA SOAP is enough and does not need a casting library.
+- Files playback streams that video from the NasTV server to the `/tv` page, or to a DLNA MediaRenderer picked in **Play on**. The phone, in the browser or the Android app, sends an opaque id. The server builds the media address. The phone does not play the file. See `docs/PLAYBACK.md`. DLNA browsing can still play on the phone. With no NasTV server running, the Android app can still hand a DLNA item to a renderer it found on the LAN. Online subtitles and online metadata scraping are not built. Google Cast is not built; DLNA SOAP is enough and does not need a casting library.
 - MP4 with H.264 and AAC is the baseline to try on the TV. MKV, HEVC, DTS, and whether external subtitles appear are unverified. DTS is unsupported on 2025 and 2026 Samsung TVs according to Samsung's own specification pages. Not tried on a real TV.

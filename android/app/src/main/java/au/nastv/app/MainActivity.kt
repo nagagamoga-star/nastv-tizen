@@ -1,43 +1,213 @@
 package au.nastv.app
 
-import android.content.Intent
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.net.Uri
 import android.os.Bundle
 import android.text.InputType
-import android.widget.ArrayAdapter
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.BaseAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ListView
+import android.widget.SeekBar
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
+import org.json.JSONObject
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class MainActivity : AppCompatActivity() {
 
     private val io = Executors.newCachedThreadPool()
+    private val poll = Executors.newSingleThreadScheduledExecutor()
     private val prefs by lazy { getSharedPreferences("nastv", MODE_PRIVATE) }
 
     private lateinit var list: ListView
-    private lateinit var status: TextView
+    private lateinit var statusLine: TextView
     private lateinit var crumb: TextView
+    private lateinit var folderLine: TextView
+    private lateinit var sortRow: View
+    private lateinit var btnFiles: Button
+    private lateinit var btnServers: Button
+    private lateinit var btnNastv: Button
+    private lateinit var videoBox: View
+    private lateinit var video: PlayerView
+    private lateinit var nowTitle: TextView
+    private lateinit var nowState: TextView
+    private lateinit var nowDot: View
+    private lateinit var outDot: View
+    private lateinit var playOnName: TextView
+    private lateinit var btnPlay: Button
+    private lateinit var seek: SeekBar
+    private lateinit var volume: SeekBar
+    private lateinit var posText: TextView
+    private lateinit var durText: TextView
 
+    private var player: ExoPlayer? = null
+    private var alive = true
+    private var mode = "dlna"
+    private var fileSort = "name"
+    private var fileDesc = false
     private var server: Server? = null
-    private val stack = ArrayList<Pair<String, String>>() // container id to title
-    private var entries: List<Entry> = emptyList()
+    private val stack = ArrayList<Crumb>()
+    private var rows: List<Row> = emptyList()
+    private var selected = -1
     private var loadSeq = 0
+    private val cmdSeq = AtomicInteger()
+
+    @Volatile private var connectedBase: String? = null
+    private var sse: NasClient.Events? = null
+    private var tvOnline = false
+    private var outputRevSeen = -1
+
+    private var renderers: List<Renderer> = emptyList()
+    private var localFound: List<Renderer> = emptyList()
+    private var serverFound: List<Renderer> = emptyList()
+    private var refreshing = false
+
+    @Volatile private var output = Output(id = "tv", kind = "tv", name = "TV browser")
+    private var history: List<String> = emptyList()
+    private var lastDlna: Entry? = null
+    private var nowKey = ""
+    private var phonePlaying = false
+    @Volatile private var watching = false
+    private var watchGen = 0
+
+    private var now = Now()
+    private var seeking = false
+    @Volatile private var volumeDragging = false
+    @Volatile private var volumeHoldUntil = 0L
+    @Volatile private var transportHoldUntil = 0L
+
+    private var sheet: android.app.Dialog? = null
+    private var sheetList: ListView? = null
+    private var sheetMsg: TextView? = null
+    private val sheetAdapter = SheetAdapter()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
-        list = findViewById(R.id.list)
-        status = findViewById(R.id.status)
-        crumb = findViewById(R.id.crumb)
-        findViewById<Button>(R.id.btnServers).setOnClickListener { pickServer() }
-        list.setOnItemClickListener { _, _, pos, _ -> onEntry(entries[pos]) }
+        bind()
+        restore()
+        wire()
+        poll.scheduleAtFixedRate({ tick() }, 1, 1, TimeUnit.SECONDS)
+        val saved = savedServer()
+        if (saved != null) openServer(saved)
+        scan(showPicker = saved == null)
+        connectedBase?.let { connectServer(it, announce = false) }
+    }
 
+    override fun onDestroy() {
+        alive = false
+        watching = false
+        watchGen++
+        sse?.close()
+        sheet?.dismiss()
+        video.player = null
+        player?.release()
+        player = null
+        poll.shutdownNow()
+        io.shutdownNow()
+        super.onDestroy()
+    }
+
+    private fun bind() {
+        list = findViewById(R.id.list)
+        statusLine = findViewById(R.id.status)
+        crumb = findViewById(R.id.crumb)
+        folderLine = findViewById(R.id.folderLine)
+        sortRow = findViewById(R.id.sortRow)
+        btnFiles = findViewById(R.id.btnFiles)
+        btnServers = findViewById(R.id.btnServers)
+        btnNastv = findViewById(R.id.btnNastv)
+        videoBox = findViewById(R.id.videoBox)
+        video = findViewById(R.id.video)
+        video.useController = false
+        nowTitle = findViewById(R.id.nowTitle)
+        nowState = findViewById(R.id.nowState)
+        nowDot = findViewById(R.id.nowDot)
+        outDot = findViewById(R.id.outDot)
+        playOnName = findViewById(R.id.playOnName)
+        btnPlay = findViewById(R.id.btnPlay)
+        seek = findViewById(R.id.seek)
+        volume = findViewById(R.id.volume)
+        posText = findViewById(R.id.posText)
+        durText = findViewById(R.id.durText)
+        list.adapter = BrowseAdapter()
+    }
+
+    private fun wire() {
+        btnFiles.setOnClickListener { showFiles() }
+        btnServers.setOnClickListener {
+            if (mode != "dlna") showDlna() else scan(showPicker = true)
+        }
+        btnNastv.setOnClickListener { askServer() }
+        findViewById<View>(R.id.btnPlayOn).setOnClickListener {
+            if (sheet?.isShowing == true) sheet?.dismiss() else openSheet()
+        }
+        findViewById<Button>(R.id.btnBack10).setOnClickListener { seekBy(-10.0) }
+        findViewById<Button>(R.id.btnFwd30).setOnClickListener { seekBy(30.0) }
+        btnPlay.setOnClickListener { togglePlay() }
+        findViewById<Button>(R.id.btnStop).setOnClickListener { stopPlayback() }
+        findViewById<Button>(R.id.btnCloseVideo).setOnClickListener {
+            silenceLocal()
+            now = Now()
+            renderPlayer()
+        }
+        findViewById<Button>(R.id.sortName).setOnClickListener { setSort("name") }
+        findViewById<Button>(R.id.sortDate).setOnClickListener { setSort("date") }
+        findViewById<Button>(R.id.sortSize).setOnClickListener { setSort("size") }
+        list.setOnItemClickListener { _, _, pos, _ -> onRow(pos) }
+        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                seeking = true
+                if (now.dur > 0) posText.text = fmtT(progress / 1000.0 * now.dur)
+            }
+            override fun onStartTrackingTouch(bar: SeekBar) { seeking = true }
+            override fun onStopTrackingTouch(bar: SeekBar) {
+                seeking = false
+                if (now.dur > 0) seekTo(bar.progress / 1000.0 * now.dur)
+            }
+        })
+        volume.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                volumeDragging = true
+                volumeHoldUntil = VolumeHold.until(System.currentTimeMillis())
+                now.volume = progress
+            }
+            override fun onStartTrackingTouch(bar: SeekBar) {
+                volumeDragging = true
+                volumeHoldUntil = VolumeHold.until(System.currentTimeMillis())
+            }
+            override fun onStopTrackingTouch(bar: SeekBar) {
+                volumeDragging = false
+                commitVolume(bar.progress)
+            }
+        })
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (videoBox.visibility == View.VISIBLE) {
+                    silenceLocal()
+                    now = Now()
+                    renderPlayer()
+                    return
+                }
                 if (stack.size > 1) {
                     stack.removeAt(stack.size - 1)
                     load()
@@ -47,50 +217,242 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         })
+        renderPlayer()
+        markMode()
+    }
 
-        val ctl = prefs.getString("ctl", null)
-        if (ctl != null) {
-            val s = Server(
-                prefs.getString("name", "NAS").orEmpty(), ctl,
-                prefs.getString("st", "urn:schemas-upnp-org:service:ContentDirectory:1").orEmpty(),
-                prefs.getString("host", "").orEmpty(),
-            )
-            choose(s)
-        } else {
-            pickServer()
+    private fun restore() {
+        history = prefs.getString("outHist", "").orEmpty().split('\n').filter { it.isNotEmpty() }.takeLast(Rank.HISTORY)
+        val kind = prefs.getString("outKind", "tv").orEmpty()
+        output = Output(
+            id = prefs.getString("outId", kind).orEmpty().ifEmpty { kind },
+            kind = if (kind == "dlna" || kind == "phone" || kind == "tv") kind else "tv",
+            name = prefs.getString("outName", null) ?: defaultName(kind),
+            av = prefs.getString("outAv", "").orEmpty(),
+            rc = prefs.getString("outRc", "").orEmpty(),
+            avType = prefs.getString("outAvType", "").orEmpty(),
+            rcType = prefs.getString("outRcType", "").orEmpty(),
+        )
+        if (output.kind == "dlna" && output.av.isEmpty()) output = Output(id = "tv", kind = "tv", name = "TV browser")
+        val saved = prefs.getString("nastvUrl", null)
+        if (!saved.isNullOrBlank()) {
+            connectedBase = try {
+                Lan.origin(saved)
+            } catch (_: Exception) {
+                null
+            }
+        }
+        markNastv()
+    }
+
+    private fun savedServer(): Server? {
+        val ctl = prefs.getString("ctl", null) ?: return null
+        return Server(
+            prefs.getString("name", "Home NAS").orEmpty(),
+            ctl,
+            prefs.getString("st", "urn:schemas-upnp-org:service:ContentDirectory:1").orEmpty(),
+            prefs.getString("host", "").orEmpty(),
+        )
+    }
+
+    private fun saveOutput() {
+        prefs.edit()
+            .putString("outId", output.id)
+            .putString("outKind", output.kind)
+            .putString("outName", output.name)
+            .putString("outAv", output.av)
+            .putString("outRc", output.rc)
+            .putString("outAvType", output.avType)
+            .putString("outRcType", output.rcType)
+            .putString("outHist", history.joinToString("\n"))
+            .apply()
+    }
+
+    private fun ui(block: () -> Unit) {
+        if (!alive) return
+        runOnUiThread { if (alive && !isFinishing) block() }
+    }
+
+    private fun show(text: String?) {
+        statusLine.text = text.orEmpty()
+    }
+
+    /* ---- NasTV server ---- */
+
+    private fun askServer() {
+        val input = EditText(this)
+        input.hint = "http://192.168.1.10:8080"
+        input.setText(connectedBase.orEmpty())
+        input.inputType = InputType.TYPE_TEXT_VARIATION_URI
+        input.setSingleLine()
+        AlertDialog.Builder(this)
+            .setTitle("NasTV server")
+            .setMessage("Address of the computer running NasTV. The phone only sends commands.")
+            .setView(input)
+            .setPositiveButton("Connect") { _, _ ->
+                val raw = input.text.toString().trim()
+                if (raw.isEmpty()) return@setPositiveButton
+                val origin = try {
+                    Lan.origin(raw)
+                } catch (e: Exception) {
+                    show(e.message ?: "bad url")
+                    return@setPositiveButton
+                }
+                connectServer(origin, announce = true)
+            }
+            .setNeutralButton("Forget") { _, _ -> forgetServer() }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun connectServer(origin: String, announce: Boolean) {
+        show(if (announce) "Connecting..." else "")
+        io.execute {
+            try {
+                val st = NasClient.status(origin)
+                ui {
+                    connectedBase = origin
+                    prefs.edit().putString("nastvUrl", origin).apply()
+                    markNastv()
+                    applyRemote(st, fromUserHold = false)
+                    startSse()
+                    if (announce) show("")
+                    refreshOutputs()
+                }
+            } catch (_: Exception) {
+                ui {
+                    connectedBase = origin
+                    prefs.edit().putString("nastvUrl", origin).apply()
+                    markNastv()
+                    show("Cannot reach the NasTV server.")
+                    startSse()
+                }
+            }
         }
     }
 
-    override fun onDestroy() {
-        super.onDestroy()
-        io.shutdownNow()
+    private fun forgetServer() {
+        sse?.close()
+        sse = null
+        connectedBase = null
+        tvOnline = false
+        serverFound = emptyList()
+        renderers = Renderers.dedupe(localFound, serverFound)
+        prefs.edit().remove("nastvUrl").apply()
+        markNastv()
+        if (mode == "files") showDlna()
+        renderPlayer()
+        renderSheet()
     }
 
-    private fun pickServer() {
-        status.text = "Scanning the network..."
+    private fun startSse() {
+        val base = connectedBase ?: return
+        sse?.close()
+        val events = NasClient.Events(base, onStatus = { st -> ui { applyRemote(st, fromUserHold = true) } }, onDown = {
+            ui {
+                if (tvOnline && mode == "files" && output.kind == "tv") {
+                    show("TV player disconnected. This phone will not play the file.")
+                }
+                tvOnline = false
+                renderPlayer()
+                renderSheet()
+            }
+        })
+        sse = events
+        events.start()
+    }
+
+    private fun markNastv() {
+        btnNastv.setTextColor(color(if (connectedBase != null) R.color.accent else R.color.fg))
+    }
+
+    /* ---- library ---- */
+
+    private fun showFiles() {
+        if (connectedBase == null) {
+            askServer()
+            return
+        }
+        mode = "files"
+        selected = -1
+        if (output.kind == "phone") silenceLocal()
+        sortRow.visibility = View.VISIBLE
+        markMode()
+        markSort()
+        stack.clear()
+        stack.add(Crumb("", "Files"))
+        renderPlayer()
+        renderSheet()
+        load()
+    }
+
+    private fun showDlna() {
+        mode = "dlna"
+        selected = -1
+        sortRow.visibility = View.GONE
+        folderLine.visibility = View.GONE
+        markMode()
+        renderPlayer()
+        renderSheet()
+        val srv = server
+        if (srv != null) {
+            stack.clear()
+            stack.add(Crumb("0", srv.name))
+            load()
+        } else {
+            stack.clear()
+            rows = emptyList()
+            (list.adapter as BaseAdapter).notifyDataSetChanged()
+            crumb.text = ""
+            scan(showPicker = true)
+        }
+    }
+
+    private fun markMode() {
+        btnFiles.setTextColor(color(if (mode == "files") R.color.accent else R.color.fg))
+        btnServers.setTextColor(color(if (mode == "dlna") R.color.accent else R.color.fg))
+        sortRow.visibility = if (mode == "files") View.VISIBLE else View.GONE
+    }
+
+    private fun setSort(key: String) {
+        if (fileSort == key) fileDesc = !fileDesc else {
+            fileSort = key
+            fileDesc = key != "name"
+        }
+        markSort()
+        if (mode == "files") load()
+    }
+
+    private fun markSort() {
+        for ((id, key) in listOf(R.id.sortName to "name", R.id.sortDate to "date", R.id.sortSize to "size")) {
+            findViewById<Button>(id).setTextColor(color(if (fileSort == key) R.color.accent else R.color.fg))
+        }
+    }
+
+    private fun scan(showPicker: Boolean) {
+        if (showPicker) show("Scanning the network...")
         io.execute {
             val found = try {
                 Upnp.discover(this)
-            } catch (e: Exception) {
-                emptyList()
+            } catch (_: Exception) {
+                Scan(emptyList(), emptyList())
             }
-            runOnUiThread {
-                if (isFinishing) return@runOnUiThread
-                status.text = if (found.isEmpty()) "No media server found automatically." else ""
-                showPicker(found)
+            ui {
+                localFound = found.renderers
+                renderers = Renderers.dedupe(localFound, serverFound)
+                renderSheet()
+                if (!showPicker) return@ui
+                show(if (found.servers.isEmpty()) "No media server found automatically." else "")
+                val labels = found.servers.map { it.name + "  (" + it.host + ")" } + "Enter IP address..."
+                AlertDialog.Builder(this)
+                    .setTitle("Media server")
+                    .setItems(labels.toTypedArray()) { _, i ->
+                        if (i < found.servers.size) openServer(found.servers[i]) else askManual()
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
             }
         }
-    }
-
-    private fun showPicker(found: List<Server>) {
-        val labels = found.map { it.name + "  (" + it.host + ")" } + "Enter IP address..."
-        AlertDialog.Builder(this)
-            .setTitle("Media server")
-            .setItems(labels.toTypedArray()) { _, i ->
-                if (i < found.size) choose(found[i]) else askManual()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
     }
 
     private fun askManual() {
@@ -110,73 +472,996 @@ class MainActivity : AppCompatActivity() {
         if (addr.isEmpty()) return
         val host = addr.substringBefore(":")
         val given = addr.substringAfter(":", "").toIntOrNull()
+        try {
+            Lan.assertLan("http://$host:${given ?: 9}/")
+        } catch (e: Exception) {
+            show(e.message ?: "bad url")
+            return
+        }
         val ports = if (given != null) listOf(given) else listOf(9000, 50001, 8200)
-        status.text = "Looking for a media server at $host..."
+        show("Looking for a media server...")
         io.execute {
             for (p in ports) {
-                val s = Upnp.probe(host, p)
+                val s = try {
+                    Upnp.probe(host, p)
+                } catch (_: Exception) {
+                    null
+                }
                 if (s != null) {
-                    runOnUiThread { choose(s) }
+                    ui { show(""); openServer(s) }
                     return@execute
                 }
             }
-            runOnUiThread { status.text = "No DLNA server found at $host. Check the IP and that DLNA is on." }
+            ui { show("No DLNA server found. Check the IP and that DLNA is on.") }
         }
     }
 
-    private fun choose(s: Server) {
+    private fun openServer(s: Server) {
         server = s
+        mode = "dlna"
         prefs.edit().putString("ctl", s.ctl).putString("name", s.name).putString("st", s.st)
             .putString("host", s.host).apply()
         stack.clear()
-        stack.add("0" to s.name)
+        stack.add(Crumb("0", s.name))
+        markMode()
         load()
     }
 
     private fun load() {
+        if (mode == "files") loadFiles() else loadDlna()
+    }
+
+    private fun loadDlna() {
         val srv = server ?: return
-        val cur = stack.last()
+        val cur = stack.lastOrNull() ?: return
         val seq = ++loadSeq
-        crumb.text = stack.joinToString(" / ") { it.second }
-        status.text = "Loading..."
+        crumb.text = stack.joinToString(" / ") { it.title }
+        sortRow.visibility = View.GONE
+        folderLine.visibility = View.GONE
+        show("Loading...")
         io.execute {
             try {
-                val items = Upnp.browse(srv, cur.first).sortedBy { !it.isDir }
-                runOnUiThread {
-                    if (seq != loadSeq || isFinishing) return@runOnUiThread
-                    entries = items
-                    val labels = items.map {
-                        if (it.isDir) "▸  " + it.title else it.title + sizeLabel(it.size)
-                    }
-                    list.adapter = ArrayAdapter(this, R.layout.row, labels)
-                    status.text = if (items.isEmpty()) "Nothing playable in this folder." else ""
+                val items = Upnp.browse(srv, cur.key).sortedBy { !it.isDir }
+                ui {
+                    if (seq != loadSeq) return@ui
+                    selected = -1
+                    rows = items.map { if (it.isDir) Row.Dir(it.title, it.id) else Row.Dlna(it) }
+                    (list.adapter as BaseAdapter).notifyDataSetChanged()
+                    show(if (items.isEmpty()) "Nothing playable in this folder." else "")
                     list.requestFocus()
                 }
             } catch (e: Exception) {
-                runOnUiThread {
-                    if (seq == loadSeq) status.text = "Browse failed: " + (e.message ?: e.javaClass.simpleName)
+                ui { if (seq == loadSeq) show("Browse failed: " + (e.message ?: "error")) }
+            }
+        }
+    }
+
+    private fun loadFiles() {
+        val base = connectedBase ?: return
+        val cur = stack.lastOrNull() ?: return
+        val seq = ++loadSeq
+        crumb.text = stack.joinToString(" / ") { it.title }
+        sortRow.visibility = View.VISIBLE
+        folderLine.visibility = View.GONE
+        show("Loading...")
+        val sort = fileSort
+        val desc = fileDesc
+        io.execute {
+            try {
+                val page = NasClient.files(base, cur.key, sort, desc)
+                ui {
+                    if (seq != loadSeq) return@ui
+                    if (!page.configured) {
+                        rows = emptyList()
+                        (list.adapter as BaseAdapter).notifyDataSetChanged()
+                        show(page.error.ifBlank { "The file share is not configured on this server." })
+                        return@ui
+                    }
+                    selected = -1
+                    if (page.folderTitle.isNotBlank()) {
+                        folderLine.visibility = View.VISIBLE
+                        folderLine.text = page.folderTitle
+                    }
+                    rows = page.items.map { item ->
+                        if (item.type == "dir") Row.Dir(item.name, joinRel(cur.key, item.name))
+                        else Row.File(item, cur.key)
+                    }
+                    (list.adapter as BaseAdapter).notifyDataSetChanged()
+                    show(if (page.items.isEmpty()) "This folder is empty." else "")
+                }
+            } catch (e: Exception) {
+                ui { if (seq == loadSeq) show(e.message ?: "Could not open the folder.") }
+            }
+        }
+    }
+
+    private fun onRow(pos: Int) {
+        when (val row = rows.getOrNull(pos) ?: return) {
+            is Row.Dir -> {
+                selected = -1
+                stack.add(Crumb(row.key, row.title))
+                load()
+            }
+            is Row.Dlna -> play(row.entry)
+            is Row.File -> {
+                val item = row.item
+                if (item.kind == "video" && item.id.isNotEmpty()) {
+                    selected = pos
+                    (list.adapter as BaseAdapter).notifyDataSetChanged()
+                    sendFile(row)
+                } else {
+                    show(fileBlurb(item))
                 }
             }
         }
     }
 
-    private fun sizeLabel(b: Long): String = when {
-        b <= 0 -> ""
-        b > 1_000_000_000 -> "   (" + String.format("%.1f", b / 1e9) + " GB)"
-        else -> "   (" + (b / 1_000_000) + " MB)"
-    }
+    /* ---- playback ---- */
 
-    private fun onEntry(e: Entry) {
-        if (e.isDir) {
-            stack.add(e.id to e.title)
-            load()
-        } else {
-            startActivity(
-                Intent(this, PlayerActivity::class.java)
-                    .putExtra("url", e.url)
-                    .putExtra("title", e.title)
-                    .putExtra("sub", e.sub),
-            )
+    private fun play(entry: Entry) {
+        if (mode == "files") return
+        val url = FilesRemote.localPlaybackUrl("dlna", entry.url) ?: return
+        show("")
+        lastDlna = entry
+        nowKey = url
+        if (output.kind == "phone") {
+            startLocal(entry)
+            val base = connectedBase
+            if (base != null) postOutput(base, output, entry, savedSec(url)) { }
+            return
+        }
+        silenceLocal()
+        if (output.kind == "tv" && connectedBase != null && !tvOnline) {
+            show("No TV page is connected. Open " + connectedBase + "/tv in the TV browser, then tap the file again.")
+            return
+        }
+        if (output.kind == "tv" && connectedBase == null) {
+            show("Connect a NasTV server to play on the TV browser.")
+            return
+        }
+        try {
+            Lan.assertLan(url)
+        } catch (e: Exception) {
+            show(e.message ?: "bad url")
+            return
+        }
+        val sub = entry.sub?.takeIf { runCatching { Lan.assertLan(it) }.isSuccess }.orEmpty()
+        now.title = entry.title
+        now.paused = false
+        now.error = ""
+        now.pos = savedSec(url)
+        transportHoldUntil = System.currentTimeMillis() + 1500
+        renderPlayer()
+        val base = connectedBase
+        if (base != null) {
+            val seq = cmdSeq.incrementAndGet()
+            io.execute {
+                try {
+                    NasClient.post(base, "/api/output", outputBody(output, null, 0.0))
+                    val body = JSONObject()
+                    body.put("cmd", "load")
+                    body.put("url", url)
+                    body.put("title", entry.title)
+                    body.put("sub", sub)
+                    body.put("mime", entry.mime)
+                    body.put("mediaKind", if (entry.kind == "audio") "audio" else "video")
+                    body.put("start", savedSec(url))
+                    body.put("target", output.kind)
+                    NasClient.post(base, "/api/cmd", body.toString())
+                    ui { if (seq == cmdSeq.get()) armWatch() }
+                } catch (e: Exception) {
+                    ui { if (seq == cmdSeq.get()) show(e.message ?: "Could not start playback.") }
+                }
+            }
+        } else if (output.kind == "dlna") {
+            directCast(entry, savedSec(url))
         }
     }
+
+    private fun sendFile(row: Row.File) {
+        val item = row.item
+        if (output.kind == "phone") {
+            show("This phone will not play the file.")
+            return
+        }
+        val base = connectedBase
+        if (base == null) {
+            show("Connect a NasTV server. This phone will not play the file.")
+            return
+        }
+        silenceLocal()
+        if (output.kind == "tv" && !tvOnline) {
+            show("No TV page is connected. Open $base/tv in the TV browser. This phone will not play the file.")
+            return
+        }
+        val key = "files:" + joinRel(row.dir, item.name)
+        nowKey = key
+        val title = item.info?.title?.ifBlank { item.name } ?: item.name
+        now.title = title
+        now.paused = false
+        now.error = ""
+        now.pos = savedSec(key)
+        transportHoldUntil = System.currentTimeMillis() + 1500
+        renderPlayer()
+        show("")
+        val seq = cmdSeq.incrementAndGet()
+        val target = output.kind
+        val start = savedSec(key)
+        io.execute {
+            try {
+                val cmd = FilesRemote.command(item.id, target, start)
+                NasClient.post(base, "/api/output", outputBody(output, null, 0.0))
+                val res = NasClient.post(base, "/api/cmd", cmd)
+                ui {
+                    if (seq != cmdSeq.get()) return@ui
+                    if (target == "tv" && !res.optBoolean("playerOnline", true)) {
+                        nowKey = ""
+                        now = Now()
+                        renderPlayer()
+                        show("The TV page is not open. Open $base/tv in the TV browser. This phone will not play the file.")
+                    } else {
+                        armWatch()
+                    }
+                }
+            } catch (e: Exception) {
+                ui {
+                    if (seq != cmdSeq.get()) return@ui
+                    nowKey = ""
+                    show(e.message ?: "Could not start playback.")
+                }
+            }
+        }
+    }
+
+    private fun directCast(entry: Entry, start: Double) {
+        val target = output
+        if (target.kind != "dlna" || target.av.isEmpty()) return
+        val url = FilesRemote.localPlaybackUrl("dlna", entry.url) ?: return
+        try {
+            Lan.assertLan(url)
+        } catch (e: Exception) {
+            show(e.message ?: "bad url")
+            return
+        }
+        val caption = entry.sub?.takeIf { runCatching { Lan.assertLan(it) }.isSuccess }.orEmpty()
+        val seq = cmdSeq.incrementAndGet()
+        armWatch()
+        io.execute {
+            try {
+                RendererControl.cast(
+                    target.toRenderer(),
+                    RendererProtocol.Item(url, entry.title, entry.mime, caption, entry.kind),
+                    start,
+                )
+            } catch (e: Exception) {
+                ui { if (seq == cmdSeq.get()) show(e.message ?: "renderer unreachable") }
+            }
+        }
+    }
+
+    private fun postOutput(base: String, item: Output, entry: Entry?, start: Double, onFail: () -> Unit) {
+        val seq = cmdSeq.incrementAndGet()
+        io.execute {
+            try {
+                NasClient.post(base, "/api/output", outputBody(item, entry, start))
+            } catch (e: Exception) {
+                ui {
+                    if (seq != cmdSeq.get()) return@ui
+                    onFail()
+                    show(e.message ?: "Could not switch output.")
+                }
+            }
+        }
+    }
+
+    private fun outputBody(item: Output, entry: Entry?, start: Double): String {
+        val o = JSONObject()
+        o.put("kind", item.kind)
+        if (item.kind == "dlna") {
+            o.put("name", item.name)
+            o.put("av", item.av)
+            o.put("rc", item.rc)
+            o.put("avType", item.avType)
+            o.put("rcType", item.rcType)
+        }
+        if (item.kind == "phone" && entry != null) {
+            val url = FilesRemote.localPlaybackUrl("dlna", entry.url)
+            if (url != null) {
+                o.put("url", url)
+                o.put("title", entry.title)
+                o.put("sub", entry.sub ?: "")
+                o.put("mime", entry.mime)
+                o.put("mediaKind", if (entry.kind == "audio") "audio" else "video")
+                o.put("start", start)
+            }
+        }
+        return o.toString()
+    }
+
+    private fun chooseOutput(item: Output) {
+        if (item.disabled || (item.kind == "phone" && mode == "files")) {
+            show("This phone will not play the file.")
+            return
+        }
+        val prev = output
+        output = item.copy(status = "", disabled = false, live = false)
+        history = Rank.remember(history, item.id)
+        saveOutput()
+        renderPlayer()
+        sheet?.dismiss()
+        if (item.kind == "phone") {
+            val entry = lastDlna
+            if (entry != null && mode != "files") startLocal(entry)
+            val base = connectedBase
+            if (base != null) postOutput(base, output, if (mode == "files") null else entry, now.pos) { revert(prev) }
+            return
+        }
+        silenceLocal()
+        if (connectedBase == null && prev.kind == "dlna" && prev.av.isNotEmpty() && prev.av != item.av) {
+            val previous = prev
+            io.execute {
+                try {
+                    RendererControl.stop(previous.toRenderer())
+                } catch (_: Exception) {
+                    // the previous screen may already be idle
+                }
+            }
+        }
+        val base = connectedBase
+        if (base != null) {
+            postOutput(base, output, null, 0.0) { revert(prev) }
+            if (output.kind == "dlna") armWatch()
+        } else if (item.kind == "dlna") {
+            val entry = lastDlna
+            if (entry != null && mode != "files") directCast(entry, now.pos)
+        } else if (item.kind == "tv") {
+            show("Connect a NasTV server to play on the TV browser.")
+        }
+    }
+
+    private fun revert(prev: Output) {
+        output = prev
+        saveOutput()
+        renderPlayer()
+    }
+
+    private fun togglePlay() {
+        if (output.kind == "phone") {
+            val p = player
+            if (p == null || p.mediaItemCount == 0) {
+                val entry = lastDlna
+                if (entry != null && mode != "files") play(entry)
+                return
+            }
+            if (p.isPlaying) p.pause() else p.play()
+            pullLocal()
+            return
+        }
+        if (now.title.isEmpty() && mode == "files") {
+            val row = rows.getOrNull(selected) as? Row.File ?: return
+            sendFile(row)
+            return
+        }
+        now.paused = !now.paused
+        transportHoldUntil = System.currentTimeMillis() + 1500
+        renderPlayer()
+        val base = connectedBase
+        if (base != null) {
+            remoteCmd(JSONObject().put("cmd", "toggle").toString())
+        } else if (output.kind == "dlna") {
+            val target = output
+            val pause = now.paused
+            io.execute {
+                try {
+                    if (pause) RendererControl.pause(target.toRenderer()) else RendererControl.play(target.toRenderer())
+                } catch (e: Exception) {
+                    ui { show(e.message ?: "renderer unreachable") }
+                }
+            }
+        }
+    }
+
+    private fun stopPlayback() {
+        if (output.kind == "phone") {
+            silenceLocal()
+            now = Now()
+            nowKey = ""
+            renderPlayer()
+            connectedBase?.let { remoteCmd(JSONObject().put("cmd", "stop").toString()) }
+            return
+        }
+        now = Now()
+        nowKey = ""
+        watching = false
+        watchGen++
+        transportHoldUntil = System.currentTimeMillis() + 1500
+        renderPlayer()
+        val base = connectedBase
+        if (base != null) remoteCmd(JSONObject().put("cmd", "stop").toString())
+        else if (output.kind == "dlna" && output.av.isNotEmpty()) {
+            val target = output
+            io.execute {
+                try {
+                    RendererControl.stop(target.toRenderer())
+                } catch (_: Exception) {
+                    // the screen may already be idle
+                }
+            }
+        }
+    }
+
+    private fun seekBy(delta: Double) = seekTo((now.pos) + delta)
+
+    private fun seekTo(raw: Double) {
+        val to = raw.coerceAtLeast(0.0)
+        if (output.kind == "phone") {
+            val p = player ?: return
+            p.seekTo((to * 1000).toLong())
+            pullLocal()
+            return
+        }
+        now.pos = to
+        transportHoldUntil = System.currentTimeMillis() + 1500
+        renderPlayer()
+        val base = connectedBase
+        if (base != null) {
+            remoteCmd(JSONObject().put("cmd", "seekto").put("to", to).toString())
+        } else if (output.kind == "dlna") {
+            val target = output
+            io.execute {
+                try {
+                    RendererControl.seek(target.toRenderer(), to)
+                } catch (e: Exception) {
+                    ui { show(e.message ?: "renderer unreachable") }
+                }
+            }
+        }
+    }
+
+    private fun commitVolume(level: Int) {
+        val n = level.coerceIn(0, 100)
+        now.volume = n
+        volumeHoldUntil = VolumeHold.until(System.currentTimeMillis())
+        renderPlayer()
+        if (output.kind == "phone") {
+            player?.volume = n / 100f
+            return
+        }
+        val base = connectedBase
+        if (base != null) {
+            remoteCmd(JSONObject().put("cmd", "volume").put("level", n).toString())
+        } else if (output.kind == "dlna" && output.rc.isNotEmpty()) {
+            val target = output
+            io.execute {
+                try {
+                    RendererControl.setVolume(target.toRenderer(), n)
+                } catch (e: Exception) {
+                    ui { show(e.message ?: "renderer unreachable") }
+                }
+            }
+        }
+    }
+
+    private fun remoteCmd(json: String) {
+        val base = connectedBase ?: return
+        io.execute {
+            try {
+                NasClient.post(base, "/api/cmd", json)
+            } catch (e: Exception) {
+                ui { show(e.message ?: "Could not reach the NasTV server.") }
+            }
+        }
+    }
+
+    private fun armWatch() {
+        if (output.kind == "dlna" && output.av.isNotEmpty()) {
+            watchGen++
+            watching = true
+        }
+    }
+
+    private fun tick() {
+        if (!alive) return
+        if (output.kind == "phone") {
+            ui { pullLocal() }
+            return
+        }
+        // The NasTV server polls a renderer it is driving and pushes /api/events.
+        // The phone polls only when it is the one talking SOAP, so a failed read
+        // cannot wipe a status the server already has.
+        if (connectedBase != null) return
+        if (!watching || output.kind != "dlna" || output.av.isEmpty()) return
+        val gen = watchGen
+        val target = output
+        val readVol = VolumeHold.showPolled(System.currentTimeMillis(), volumeHoldUntil, volumeDragging)
+        try {
+            val snap = RendererControl.snapshot(target.toRenderer(), readVol)
+            ui { applySnap(gen, snap) }
+        } catch (_: Exception) {
+            ui {
+                if (gen != watchGen) return@ui
+                now.error = "renderer unreachable"
+                now.paused = true
+                now.transport = "ERROR"
+                renderPlayer()
+            }
+        }
+    }
+
+    private fun applySnap(gen: Int, snap: RendererControl.Snapshot) {
+        if (gen != watchGen || output.kind != "dlna") return
+        val holdTransport = seeking || System.currentTimeMillis() < transportHoldUntil
+        if (!holdTransport) {
+            now.pos = snap.pos
+            now.dur = snap.dur
+            now.paused = !RendererProtocol.playing(snap.state)
+            now.transport = snap.state
+            now.error = ""
+            now.ended = snap.state == "STOPPED" && snap.dur > 0 && snap.pos >= snap.dur - 1.5
+            if (nowKey.isNotEmpty()) storeSec(nowKey, now.pos, now.dur)
+            if (now.ended && nowKey.isNotEmpty()) prefs.edit().remove(posKey(nowKey)).apply()
+        }
+        if (snap.volume != null && VolumeHold.showPolled(System.currentTimeMillis(), volumeHoldUntil, volumeDragging)) {
+            now.volume = snap.volume
+        }
+        renderPlayer()
+    }
+
+    private fun applyRemote(st: RemoteStatus, fromUserHold: Boolean) {
+        val was = tvOnline
+        tvOnline = st.online
+        if (mode == "files" && was && !tvOnline && output.kind == "tv") {
+            show("TV player disconnected. This phone will not play the file.")
+        }
+        if (st.outputRev >= 0) {
+            if (outputRevSeen >= 0 && st.outputRev != outputRevSeen && output.kind != "phone") adopt(st)
+            outputRevSeen = st.outputRev
+        }
+        renderSheet()
+        if (output.kind == "phone") {
+            renderPlayer()
+            return
+        }
+        val heldVol = !VolumeHold.showPolled(System.currentTimeMillis(), volumeHoldUntil, volumeDragging)
+        val vol = if (heldVol || st.volume == null) now.volume else st.volume
+        val holdTransport = fromUserHold && (seeking || System.currentTimeMillis() < transportHoldUntil)
+        if (holdTransport) {
+            now.volume = vol
+            if (st.error.isNotEmpty()) now.error = st.error
+        } else {
+            now = Now(
+                title = st.title, pos = st.pos, dur = st.dur, paused = st.paused, ended = st.ended,
+                error = st.error, volume = vol, transport = st.transport,
+            )
+            if (nowKey.isNotEmpty()) storeSec(nowKey, st.pos, st.dur)
+            if (st.ended && nowKey.isNotEmpty()) prefs.edit().remove(posKey(nowKey)).apply()
+        }
+        if (st.outputName.isNotEmpty() && output.kind == st.output && st.output == "dlna") {
+            output = output.copy(name = st.outputName)
+        }
+        if (output.kind == "dlna" && st.title.isNotEmpty()) watching = true
+        if (st.title.isEmpty() && st.transport == "STOPPED") {
+            watching = false
+        }
+        renderPlayer()
+    }
+
+    private fun adopt(st: RemoteStatus) {
+        output = when (st.output) {
+            "tv" -> Output(id = "tv", kind = "tv", name = "TV browser")
+            "phone" -> Output(id = "phone", kind = "phone", name = "This phone")
+            "dlna" -> {
+                val found = renderers.firstOrNull { it.av == st.outputKey }
+                if (found != null) Output(
+                    id = "dlna:" + found.av, kind = "dlna", name = found.name, av = found.av,
+                    rc = found.rc, avType = found.avType, rcType = found.rcType,
+                ) else if (st.outputKey.isNotEmpty()) Output(
+                    id = "dlna:" + st.outputKey, kind = "dlna",
+                    name = st.outputName.ifBlank { "DLNA renderer" }, av = st.outputKey,
+                ) else output
+            }
+            else -> output
+        }
+        saveOutput()
+    }
+
+    /* ---- local player, DLNA only ---- */
+
+    private fun startLocal(entry: Entry) {
+        val url = FilesRemote.localPlaybackUrl("dlna", entry.url) ?: return
+        try {
+            Lan.assertLan(url)
+        } catch (e: Exception) {
+            show(e.message ?: "bad url")
+            return
+        }
+        val p = ensurePlayer()
+        videoBox.visibility = View.VISIBLE
+        val item = MediaItem.Builder().setUri(url)
+        val sub = entry.sub
+        if (!sub.isNullOrEmpty() && runCatching { Lan.assertLan(sub) }.isSuccess) {
+            item.setSubtitleConfigurations(listOf(
+                MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub))
+                    .setMimeType(MimeTypes.APPLICATION_SUBRIP)
+                    .setLanguage("en")
+                    .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                    .build(),
+            ))
+        }
+        nowKey = url
+        lastDlna = entry
+        val startMs = prefs.getLong(posKey(url), 0L)
+        p.setMediaItem(item.build(), startMs)
+        p.prepare()
+        p.playWhenReady = true
+        phonePlaying = true
+        now.title = entry.title
+        now.paused = false
+        now.error = ""
+        now.pos = startMs / 1000.0
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        renderPlayer()
+    }
+
+    private fun ensurePlayer(): ExoPlayer {
+        player?.let { return it }
+        val p = ExoPlayer.Builder(this).build()
+        video.player = p
+        p.addListener(object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                show("Cannot play this file: " + error.errorCodeName)
+                phonePlaying = false
+                renderPlayer()
+            }
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (output.kind != "phone") return
+                phonePlaying = isPlaying || p.playbackState == Player.STATE_BUFFERING || p.playbackState == Player.STATE_READY
+                now.paused = !isPlaying
+                renderPlayer()
+            }
+        })
+        player = p
+        return p
+    }
+
+    private fun pullLocal() {
+        val p = player ?: return
+        if (output.kind != "phone" || seeking) return
+        if (p.mediaItemCount == 0) return
+        now.pos = p.currentPosition / 1000.0
+        val d = p.duration
+        now.dur = if (d > 0) d / 1000.0 else 0.0
+        now.paused = !p.isPlaying
+        now.title = now.title.ifEmpty { lastDlna?.title.orEmpty() }
+        phonePlaying = p.isPlaying
+        if (p.playbackState == Player.STATE_ENDED) {
+            now.ended = true
+            now.paused = true
+            if (nowKey.isNotEmpty()) prefs.edit().remove(posKey(nowKey)).apply()
+        } else if (nowKey.isNotEmpty()) {
+            storeMs(nowKey, p.currentPosition, d)
+        }
+        renderPlayer()
+    }
+
+    private fun silenceLocal() {
+        player?.let {
+            if (nowKey.isNotEmpty() && it.mediaItemCount > 0) storeMs(nowKey, it.currentPosition, it.duration)
+            it.pause()
+            it.clearMediaItems()
+        }
+        videoBox.visibility = View.GONE
+        phonePlaying = false
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    /* ---- play on sheet ---- */
+
+    private fun openSheet() {
+        val d = android.app.Dialog(this)
+        val v = layoutInflater.inflate(R.layout.play_on_sheet, null)
+        d.setContentView(v)
+        d.window?.apply {
+            setGravity(Gravity.BOTTOM)
+            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        }
+        sheet = d
+        sheetList = v.findViewById(R.id.outList)
+        sheetMsg = v.findViewById(R.id.sheetMsg)
+        sheetList?.adapter = sheetAdapter
+        sheetList?.setOnItemClickListener { _, _, pos, _ ->
+            val item = sheetAdapter.item(pos) ?: return@setOnItemClickListener
+            chooseOutput(item)
+        }
+        v.findViewById<View>(R.id.btnRefresh).setOnClickListener { refreshOutputs() }
+        d.setOnDismissListener {
+            sheet = null
+            sheetList = null
+            sheetMsg = null
+        }
+        renderSheet()
+        d.show()
+        refreshOutputs()
+    }
+
+    private fun refreshOutputs() {
+        if (refreshing) return
+        refreshing = true
+        sheetMsg?.text = ""
+        val base = connectedBase
+        io.execute {
+            val local = try {
+                Upnp.discover(this).renderers
+            } catch (_: Exception) {
+                null
+            }
+            val remote = if (base == null) emptyList() else try {
+                NasClient.renderers(base)
+            } catch (_: Exception) {
+                null
+            }
+            ui {
+                if (local != null) localFound = local
+                if (remote != null) serverFound = remote
+                if (local == null && remote == null) {
+                    sheetMsg?.text = "Refresh failed. The list is unchanged."
+                } else {
+                    renderers = Renderers.dedupe(localFound, serverFound)
+                    sheetMsg?.text = ""
+                }
+                refreshing = false
+                renderSheet()
+            }
+        }
+    }
+
+    private fun outputItems(): List<Output> {
+        val items = ArrayList<Output>()
+        items.add(Output(
+            id = "tv", kind = "tv", name = "TV browser",
+            status = when {
+                connectedBase == null -> "Connect a NasTV server"
+                tvOnline -> "Online · /tv"
+                else -> "Offline · /tv"
+            },
+            live = tvOnline && output.kind == "tv",
+        ))
+        var seen = false
+        for (r in renderers) {
+            val on = output.kind == "dlna" && output.av == r.av
+            if (on) seen = true
+            val line = when {
+                on && now.transport == "PLAYING" -> "Playing"
+                on && now.transport == "PAUSED_PLAYBACK" -> "Paused"
+                on && now.error.isNotEmpty() -> "Unreachable"
+                else -> "Available"
+            }
+            items.add(Output(
+                id = "dlna:" + r.av,
+                kind = "dlna",
+                name = r.name.ifBlank { "DLNA renderer" },
+                av = r.av, rc = r.rc, avType = r.avType, rcType = r.rcType,
+                status = line,
+                live = on && !now.paused && now.title.isNotEmpty(),
+            ))
+        }
+        if (output.kind == "dlna" && output.av.isNotEmpty() && !seen) {
+            items.add(output.copy(
+                id = "dlna:" + output.av,
+                status = "Not seen on the last scan",
+                live = false,
+                disabled = false,
+            ))
+        }
+        items.add(Output(
+            id = "phone", kind = "phone", name = "This phone",
+            status = if (mode == "files") "Files play on a TV, not on this phone" else "DLNA on this phone",
+            disabled = mode == "files",
+            live = output.kind == "phone" && phonePlaying,
+        ))
+        val active = if (output.kind == "dlna" && output.av.isNotEmpty()) "dlna:" + output.av else output.id.ifEmpty { output.kind }
+        return Rank.rankOutputs(items, history, active) { it.id }
+    }
+
+    private fun renderSheet() {
+        val view = sheetList ?: return
+        sheetAdapter.items = outputItems()
+        sheetAdapter.active = if (output.kind == "dlna" && output.av.isNotEmpty()) "dlna:" + output.av else output.id
+        (view.adapter as BaseAdapter).notifyDataSetChanged()
+    }
+
+    private fun renderPlayer() {
+        nowTitle.text = if (now.error.isNotEmpty()) now.error else now.title.ifBlank { "Nothing playing" }
+        val state = when {
+            now.error.isNotEmpty() -> "Check the screen"
+            now.title.isNotEmpty() -> if (now.paused) "Paused" else "Playing"
+            output.kind == "tv" && connectedBase != null && !tvOnline -> "TV browser offline"
+            else -> "Ready"
+        }
+        nowState.text = state
+        val pulsing = now.title.isNotEmpty() && !now.paused && now.error.isEmpty()
+        nowDot.visibility = if (pulsing) View.VISIBLE else View.GONE
+        val outLive = output.kind == "dlna" || (output.kind == "tv" && tvOnline) || (output.kind == "phone" && phonePlaying)
+        outDot.visibility = if (outLive) View.VISIBLE else View.GONE
+        playOnName.text = output.name.ifBlank { "TV browser" }
+        val playing = now.title.isNotEmpty() && !now.paused
+        btnPlay.text = if (playing) "Pause" else "Play"
+        posText.text = fmtT(now.pos)
+        durText.text = fmtT(now.dur)
+        if (!seeking) {
+            seek.progress = if (now.dur > 0) ((now.pos / now.dur) * 1000).toInt().coerceIn(0, 1000) else 0
+        }
+        if (VolumeHold.showPolled(System.currentTimeMillis(), volumeHoldUntil, volumeDragging)) {
+            volume.progress = now.volume ?: 50
+        }
+    }
+
+    /* ---- helpers ---- */
+
+    private fun savedSec(key: String): Double {
+        if (key.isEmpty()) return 0.0
+        return prefs.getLong(posKey(key), 0L) / 1000.0
+    }
+
+    private fun storeSec(key: String, pos: Double, dur: Double) {
+        storeMs(key, (pos * 1000).toLong(), if (dur > 0) (dur * 1000).toLong() else C.TIME_UNSET)
+    }
+
+    private fun storeMs(key: String, pos: Long, dur: Long) {
+        if (key.isEmpty()) return
+        val edit = prefs.edit()
+        if (dur > 0 && (pos < 10_000 || pos > dur - 30_000)) edit.remove(posKey(key)) else edit.putLong(posKey(key), pos)
+        edit.apply()
+    }
+
+    private fun posKey(key: String) = "pos:$key"
+
+    private fun joinRel(dir: String, name: String) = if (dir.isEmpty()) name else "$dir/$name"
+
+    private fun fileBlurb(it: FileItem): String {
+        val bits = ArrayList<String>()
+        bits.add(it.name)
+        it.info?.title?.takeIf { t -> t.isNotBlank() }?.let { bits.add(it) }
+        val info = it.info
+        if (info?.season != null && info.episode != null) bits.add("S%02dE%02d".format(info.season, info.episode))
+        if (it.subs.isNotEmpty()) bits.add("Subtitles: " + it.subs.joinToString(", "))
+        info?.plot?.takeIf { p -> p.isNotBlank() }?.let { bits.add(it) }
+        return bits.joinToString(" — ")
+    }
+
+    private fun fileMeta(it: FileItem): String {
+        val bits = ArrayList<String>()
+        val info = it.info
+        if (info?.season != null && info.episode != null) bits.add("S%02dE%02d".format(info.season, info.episode))
+        if (it.subs.isNotEmpty()) bits.add("Subtitles: " + it.subs.joinToString(", "))
+        val size = fmtSize(it.size)
+        if (it.type != "dir" && size.isNotEmpty()) bits.add(size)
+        return bits.joinToString("  ")
+    }
+
+    private fun fmtT(seconds: Double): String {
+        var s = kotlin.math.floor(seconds.coerceAtLeast(0.0)).toInt()
+        val h = s / 3600
+        s %= 3600
+        val m = s / 60
+        val x = s % 60
+        val sec = if (x < 10) "0$x" else "$x"
+        val min = if (h > 0 && m < 10) "0$m" else "$m"
+        return if (h > 0) "$h:$min:$sec" else "$m:$sec"
+    }
+
+    private fun fmtSize(b: Long): String = when {
+        b <= 0 -> ""
+        b >= 1_000_000_000 -> String.format("%.1f GB", b / 1e9)
+        b >= 10_000_000 -> "${b / 1_000_000} MB"
+        b >= 1_000_000 -> String.format("%.1f MB", b / 1e6)
+        b >= 1_000 -> "${b / 1_000} KB"
+        else -> "$b B"
+    }
+
+    private fun color(id: Int) = getColor(id)
+
+    private fun defaultName(kind: String) = when (kind) {
+        "phone" -> "This phone"
+        "dlna" -> "DLNA renderer"
+        else -> "TV browser"
+    }
+
+    private data class Crumb(val key: String, val title: String)
+    private data class Now(
+        var title: String = "",
+        var pos: Double = 0.0,
+        var dur: Double = 0.0,
+        var paused: Boolean = true,
+        var ended: Boolean = false,
+        var error: String = "",
+        var volume: Int? = null,
+        var transport: String = "",
+    )
+
+    private sealed class Row {
+        abstract val title: String
+        abstract val meta: String
+        data class Dir(override val title: String, val key: String) : Row() {
+            override val meta = ""
+        }
+        data class Dlna(val entry: Entry) : Row() {
+            override val title = entry.title
+            override val meta = ""
+        }
+        data class File(val item: FileItem, val dir: String) : Row() {
+            override val title = item.info?.title?.ifBlank { null } ?: item.name
+            override val meta = ""
+        }
+    }
+
+    private inner class BrowseAdapter : BaseAdapter() {
+        override fun getCount() = rows.size
+        override fun getItem(position: Int) = rows[position]
+        override fun getItemId(position: Int) = position.toLong()
+        override fun getView(position: Int, convert: View?, parent: ViewGroup): View {
+            val v = convert ?: layoutInflater.inflate(R.layout.row, parent, false)
+            val row = rows[position]
+            val title = v.findViewById<TextView>(R.id.title)
+            val meta = v.findViewById<TextView>(R.id.meta)
+            val label = if (row is Row.Dir) "▸  " + row.title else row.title
+            title.text = label
+            val detail = when (row) {
+                is Row.Dir -> ""
+                is Row.Dlna -> fmtSize(row.entry.size)
+                is Row.File -> fileMeta(row.item)
+            }
+            if (detail.isEmpty()) {
+                meta.visibility = View.GONE
+            } else {
+                meta.visibility = View.VISIBLE
+                meta.text = detail
+            }
+            v.setBackgroundColor(if (position == selected) color(R.color.sel) else Color.TRANSPARENT)
+            return v
+        }
+    }
+
+    private inner class SheetAdapter : BaseAdapter() {
+        var items: List<Output> = emptyList()
+        var active: String = ""
+        fun item(position: Int) = items.getOrNull(position)
+        override fun getCount() = items.size
+        override fun getItem(position: Int) = items[position]
+        override fun getItemId(position: Int) = position.toLong()
+        override fun getView(position: Int, convert: View?, parent: ViewGroup): View {
+            val v = convert ?: layoutInflater.inflate(R.layout.play_on_row, parent, false)
+            val item = items[position]
+            v.findViewById<TextView>(R.id.outName).text = item.name
+            v.findViewById<TextView>(R.id.outStatus).text = item.status
+            val on = item.id == active
+            v.setBackgroundColor(if (on) color(R.color.accent_dim) else Color.TRANSPARENT)
+            v.alpha = if (item.disabled) 0.55f else 1f
+            v.findViewById<TextView>(R.id.outName).setTextColor(color(if (on) R.color.accent else R.color.fg))
+            return v
+        }
+    }
+}
+
+data class Output(
+    val id: String,
+    val kind: String,
+    val name: String,
+    val av: String = "",
+    val rc: String = "",
+    val avType: String = "",
+    val rcType: String = "",
+    val status: String = "",
+    val disabled: Boolean = false,
+    val live: Boolean = false,
+) {
+    fun toRenderer() = Renderer(
+        name = name.ifBlank { "DLNA renderer" },
+        host = "",
+        av = av,
+        avType = avType,
+        rc = rc,
+        rcType = rcType,
+    )
 }

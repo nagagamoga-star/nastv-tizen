@@ -1,8 +1,18 @@
 # NasTV for Android
 
-Native app for phone, tablet, Android TV and Google TV. It finds the NAS's DLNA server (SSDP), lists folders, and plays video and audio with Media3 ExoPlayer, straight from the NAS. `.srt` subtitles listed by the server are loaded automatically. Resume position is kept per file.
+Native app for a phone, a tablet, Android TV, and Google TV. It finds DLNA media servers and DLNA renderers on the LAN (SSDP), lists folders, and plays video and audio with Media3 ExoPlayer when **Play on** is **This phone**. `.srt` subtitles listed by the server are loaded with that item. Resume position is kept per file.
 
-It plays on the device it runs on. On a Google TV Streamer it plays on the TV with the TV remote. On a phone it plays on the phone: this app does not cast to another screen. For phone-as-remote on a TV, use `web/`.
+**Play on** is the bottom bar. It lists:
+
+- **TV browser** (`/tv`), online or offline once the app is connected to a NasTV server
+- each DLNA MediaRenderer found by the phone, and any the NasTV server reports, without duplicate rows
+- **This phone**, for a DLNA item only
+
+The active output stays first. The last 32 outputs you actually pick then order the rest by how often and how recently you chose them. The list follows the system light or dark theme. There is no theme switch.
+
+A DLNA item can be handed to a renderer with no NasTV server running. The app sends `SetAVTransportURI`, `Play`, `Pause`, `Stop`, and `Seek`, and reads position and volume back. That path does not use a casting SDK.
+
+Connect the app to a computer running `web/` with an address like `http://192.168.1.10:8080` (that placeholder is not a real server; the address you type stays on the phone). **Files** then lists the share, with name, date, or size order, and the title, episode, and subtitle names already next to the videos. Choosing a Files video posts `{ cmd: "load", source: "files", id, target }` to `/api/cmd`. The phone does not download, decode, or play that file, including when the TV page is closed. **This phone** is not a choice for Files.
 
 ## Install
 Download `NasTV-android-debug.apk` from the android-latest pre-release on the Releases page (or the `NasTV-android-debug` artifact of a Build run). Copy it to the device and open it, allowing installs from that source. On Android TV, use a file manager app or `adb install NasTV-android-debug.apk`.
@@ -10,12 +20,12 @@ Download `NasTV-android-debug.apk` from the android-latest pre-release on the Re
 The APK is debug-signed with a key generated on the build machine. Each build has a different signature, so install a newer build by uninstalling the old one first (resume positions are lost).
 
 ## Build yourself
-Android Studio: open the `android/` folder. Command line: `gradle assembleDebug` with Gradle 8.7+, JDK 17 and the Android SDK (platform 34). Output: `app/build/outputs/apk/debug/`.
+Android Studio: open the `android/` folder. Command line: `./gradlew testDebugUnitTest assembleDebug` with JDK 17 and the Android SDK (platform 34). Output: `app/build/outputs/apk/debug/`.
 
 ## Use
-Open the app. It scans the network. If the NAS is not found, choose "Enter IP address..." and type the NAS IP, with or without `:port` (without a port it tries 9000, 50001 and 8200).
+Open the app. It scans the network. If the NAS is not found, choose "Enter IP address..." and type the NAS IP, with or without `:port` (without a port it tries 9000, 50001 and 8200). **NasTV** asks for the server address when you want Files or the TV browser.
 
 ## Limits
-- Same as the other versions: you only see what the NAS's DLNA server lists.
-- Android will play whatever its codecs allow. ExoPlayer handles MKV and most common formats, but some audio (DTS) depends on the device.
+- DLNA browsing only sees what the NAS DLNA server lists. Files, when the NasTV server is configured, sees the share.
+- Android will play a DLNA item with whatever codecs the device has. ExoPlayer handles MKV and most common formats, but some audio (DTS) depends on the device. A Files item is not played here.
 - Not verified on a device yet.

@@ -68,11 +68,16 @@ function parseByteRange(header, size) {
 }
 
 function parseMediaPath(pathname) {
-  const m = /^\/api\/media\/([^/]+)(?:\/sub(?:\/(\d+))?)?$/.exec(pathname || '');
+  const m = /^\/api\/media\/([^/]+)(?:\/(sub|caption)(\.srt)?(?:\/(\d+))?)?$/.exec(pathname || '');
   if (!m) return null;
   let id = m[1];
   try { id = decodeURIComponent(id); } catch (e) { return null; }
-  return { id, sub: pathname.includes('/sub'), index: m[2] == null ? 0 : Number(m[2]) };
+  return {
+    id,
+    sub: m[2] === 'sub',
+    caption: m[2] === 'caption',
+    index: m[4] == null ? 0 : Number(m[4]),
+  };
 }
 
 async function buildFilesCommand(body) {
@@ -118,11 +123,14 @@ async function handleMedia(req, res, u, srtToVtt) {
   try {
     const rel = openMediaId(parsed.id);
     const share = createShare(loadShareConfig());
-    if (parsed.sub) {
+    if (parsed.sub || parsed.caption) {
       const text = await share.readSubtitle(rel, parsed.index);
-      const body = srtToVtt(text);
+      // The TV browser wants WebVTT. A DLNA renderer (Samsung CaptionInfoEx)
+      // wants the sidecar .srt itself, so /caption.srt is not converted.
+      const body = parsed.caption ? String(text || '').replace(/^﻿/, '') : srtToVtt(text);
+      const type = parsed.caption ? 'application/x-subrip; charset=utf-8' : 'text/vtt; charset=utf-8';
       res.writeHead(200, {
-        'Content-Type': 'text/vtt; charset=utf-8',
+        'Content-Type': type,
         'Content-Length': Buffer.byteLength(body),
         'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
@@ -174,4 +182,4 @@ async function handleMedia(req, res, u, srtToVtt) {
   }
 }
 
-module.exports = { handleMedia, buildFilesCommand, parseByteRange, contentDisposition };
+module.exports = { handleMedia, buildFilesCommand, parseByteRange, parseMediaPath, contentDisposition };

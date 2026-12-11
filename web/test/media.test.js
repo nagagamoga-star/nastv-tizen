@@ -328,9 +328,11 @@ async function runMediaTests(base) {
 
       const page = await (await fetch(base + '/')).text();
       const tv = await (await fetch(base + '/tv')).text();
-      assert.ok(page.includes('Play on TV'));
-      assert.ok(page.includes('data-t="local"'));
-      assert.ok(page.includes('id="btnPlayTv"'));
+      assert.ok(page.includes('id="btnPlayOn"'));
+      assert.ok(page.includes('Play on'));
+      assert.ok(page.includes('TV browser'));
+      assert.ok(page.includes('This phone'));
+      assert.ok(page.includes('id="player"'));
       assert.ok(tv.includes('This screen plays the video'));
     });
   } finally {

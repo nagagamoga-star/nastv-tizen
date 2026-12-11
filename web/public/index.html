@@ -12,6 +12,8 @@
 <header>
   <h1>NasTV</h1>
   <button id="btnFiles" type="button">Files</button>
+  <button id="btnMovies" type="button">Movies</button>
+  <button id="btnShows" type="button">Shows</button>
   <button id="btnServers" type="button">Servers</button>
 </header>
 
@@ -42,6 +44,10 @@
 <div id="folderBanner" class="folder" hidden></div>
 
 <div id="msg" role="status"></div>
+<div id="continue" class="continue" hidden>
+  <div class="continue-label">Continue watching</div>
+  <div id="continueRow" class="continue-row"></div>
+</div>
 <ul id="list" class="plain"></ul>
 
 <footer id="player" class="player">
@@ -122,12 +128,25 @@
   </div>
 </div>
 
+<div id="ask" class="sheet" hidden>
+  <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="askTitle">
+    <h2 id="askTitle">Continue</h2>
+    <p id="askStopped" class="hint"></p>
+    <div class="ask-actions">
+      <button id="askResume" type="button">Resume</button>
+      <button id="askStart" type="button">Play from start</button>
+      <button id="askWatched" type="button">Mark watched</button>
+    </div>
+  </div>
+</div>
+
 <div id="local" hidden>
   <video id="lv" playsinline></video>
   <button id="lclose" type="button">Close</button>
 </div>
 
 <script src="rank.js"></script>
+<script src="progress.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -46,4 +46,20 @@ The phone page keeps one slim bar: what is playing, the transport controls, and 
 
 The Android app uses the same Play on bar. **TV browser** (`/tv`) shows online or offline from `/api/events` once the phone has been pointed at the server (`http://192.168.1.10:8080` is the shape of that address, stored only on the phone). Renderers found by the phone's own SSDP search are listed with the ones from `/api/renderers`, one row per control URL. **This phone** plays a DLNA item in ExoPlayer and is disabled for Files.
 
-A Files video posts `{ cmd: "load", source: "files", id, target }` and nothing else. `target` is `tv` or `dlna`. The phone does not download or play that file. With no NasTV server, the same app still browses DLNA and sends `SetAVTransportURI` itself, then polls the renderer about once a second. The last 32 explicit Play on choices are kept in `SharedPreferences` and order the list the same way as the phone page. The screen follows the system light or dark theme. There is no theme switch and no casting SDK.
+A Files video posts `{ cmd: "load", source: "files", id, target }` to the server, plus optional `startAt` when resuming. `target` is `tv` or `dlna`. The phone does not download or play that file. With no NasTV server, the same app still browses DLNA and sends `SetAVTransportURI` itself, then polls the renderer about once a second. The last 32 explicit Play on choices are kept in `SharedPreferences` and order the list the same way as the phone page. The screen follows the system light or dark theme. There is no theme switch and no casting SDK.
+
+## 10. Movies and Shows
+
+Filenames are parsed on the computer, with no network lookup. A title, a year, and a season and episode (`S01E02`, `1x02`, `Season 1` / `Episode 2`, or `Specials` / `S00`) come out of the name. Sample clips and system folders (`$RECYCLE.BIN`, `@eaDir`, `.Trash`) are left out. A `.nfo` or `.json` sidecar already in the folder still wins when it names the same thing.
+
+`GET /api/library` walks the configured share when asked and caches that walk until `?refresh=1`. The phone page and the Android app, once pointed at the server, show **Movies** and **Shows** (show, then season, then episode) next to the **Files** folder list. The phone still does not download the video.
+
+## 11. Continue watching
+
+The phone remembers `positionSec`, `durationSec`, `updatedAt`, and `watched` for each item. The web page uses `localStorage`. The Android app uses `SharedPreferences`. A Files item is keyed by a hash of its share-relative path. A DLNA item is keyed by its id. Crossing about 90% marks it watched. **Mark watched** and **Mark unwatched** do the same by hand.
+
+**Continue watching** lists what is past 30 seconds and under 90%, newest first, with "Stopped at mm:ss". Choosing one of those offers **Resume** and **Play from start**. Resume sends `startAt` on `{ cmd: "load", source: "files", id, target, startAt }`. The TV browser or the DLNA renderer seeks there. The phone still does not receive a Files URL and still does not play the file.
+
+## 12. Casting notification
+
+While the Android app is casting to a DLNA renderer or controlling a NasTV TV session, a foreground service (`mediaPlayback`) keeps a compact ongoing notification: the title, the target (for example Living Room TV), and Play/Pause and Stop. On Android 13 and newer the app asks for notifications and keeps casting if the answer is no. The service stops when playback stops. There is no SMB client, no Google Cast SDK, and no extra wake lock.

@@ -48,7 +48,8 @@
   function load(c) {
     lastError = '';
     title = c.title || '';
-    startAt = Number(c.start) || 0;
+    var rawStart = c.startAt != null && c.startAt !== '' ? c.startAt : c.start;
+    startAt = Number(rawStart) || 0;
     tap.style.display = 'none';
     while (v.firstChild) v.removeChild(v.firstChild);
     if (c.subMode === 'direct') {

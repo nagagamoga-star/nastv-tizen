@@ -19,49 +19,68 @@
             android:paddingTop="8dp"
             android:paddingEnd="12dp">
 
-            <LinearLayout
+            <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
+                android:text="@string/app_name"
+                android:textColor="@color/fg"
+                android:textSize="20sp"
+                android:textStyle="bold" />
 
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="@string/app_name"
-                    android:textColor="@color/fg"
-                    android:textSize="20sp"
-                    android:textStyle="bold" />
+            <HorizontalScrollView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:scrollbars="none">
 
-                <Button
-                    android:id="@+id/btnPhone"
-                    style="@style/LeanButton"
+                <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Phone" />
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
 
-                <Button
-                    android:id="@+id/btnFiles"
-                    style="@style/LeanButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Files" />
+                    <Button
+                        android:id="@+id/btnPhone"
+                        style="@style/LeanButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Phone" />
 
-                <Button
-                    android:id="@+id/btnServers"
-                    style="@style/LeanButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Servers" />
+                    <Button
+                        android:id="@+id/btnFiles"
+                        style="@style/LeanButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Files" />
 
-                <Button
-                    android:id="@+id/btnNastv"
-                    style="@style/LeanButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="NasTV" />
-            </LinearLayout>
+                    <Button
+                        android:id="@+id/btnMovies"
+                        style="@style/LeanButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Movies" />
+
+                    <Button
+                        android:id="@+id/btnShows"
+                        style="@style/LeanButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Shows" />
+
+                    <Button
+                        android:id="@+id/btnServers"
+                        style="@style/LeanButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Servers" />
+
+                    <Button
+                        android:id="@+id/btnNastv"
+                        style="@style/LeanButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="NasTV" />
+                </LinearLayout>
+            </HorizontalScrollView>
 
             <TextView
                 android:id="@+id/crumb"
@@ -115,6 +134,35 @@
                 android:textSize="16sp"
                 android:textStyle="bold"
                 android:visibility="gone" />
+
+            <LinearLayout
+                android:id="@+id/continueBox"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingTop="4dp"
+                android:visibility="gone">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Continue watching"
+                    android:textAllCaps="true"
+                    android:textColor="@color/muted"
+                    android:textSize="12sp" />
+
+                <HorizontalScrollView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:scrollbars="none">
+
+                    <LinearLayout
+                        android:id="@+id/continueRow"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal" />
+                </HorizontalScrollView>
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/status"

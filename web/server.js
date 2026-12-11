@@ -724,6 +724,7 @@ async function handleApi(req, res, u) {
     return res.end(srtToVtt(txt));
   }
   if (u.pathname === '/api/files' || u.pathname === '/api/files/raw') return handleFiles(req, res, u);
+  if (u.pathname === '/api/library') return handleLibrary(req, res, u);
   if (u.pathname.startsWith('/api/media/')) return handleMedia(req, res, u, srtToVtt);
   return json(res, 404, { error: 'not found' });
 }
@@ -856,6 +857,17 @@ async function handleFiles(req, res, u) {
     const descRaw = u.searchParams.get('desc');
     const desc = descRaw == null || descRaw === '' ? undefined : (descRaw === '1' || descRaw === 'true');
     return json(res, 200, await share.list(u.searchParams.get('path') || '', sort, desc));
+  } catch (e) {
+    return json(res, 400, { error: safeShareError(e) });
+  }
+}
+
+async function handleLibrary(req, res, u) {
+  if (req.method !== 'GET') return json(res, 405, { error: 'read only' });
+  try {
+    const share = createShare(loadShareConfig());
+    const refresh = u.searchParams.get('refresh') === '1';
+    return json(res, 200, await share.library({ refresh }));
   } catch (e) {
     return json(res, 400, { error: safeShareError(e) });
   }

@@ -87,7 +87,8 @@ async function buildFilesCommand(body) {
   const rel = openMediaId(token);
   const share = createShare(loadShareConfig());
   const info = await share.lookupVideo(rel);
-  let start = Number(b.start);
+  const rawStart = b.startAt != null && b.startAt !== '' ? b.startAt : b.start;
+  let start = Number(rawStart);
   if (!Number.isFinite(start) || start < 0) start = 0;
   const subs = info.subs.slice(0, 8).map((_, i) => ({
     url: '/api/media/' + token + (i === 0 ? '/sub' : '/sub/' + i),
@@ -99,6 +100,7 @@ async function buildFilesCommand(body) {
     subMode: 'direct',
     title: info.title,
     start,
+    startAt: start,
   };
   if (subs.length) {
     cmd.subs = subs;

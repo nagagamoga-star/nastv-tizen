@@ -41,6 +41,11 @@
   var outputRevSeen = -1;
   var sheetOpen = false;
   var status = { pos: 0, dur: 0, paused: true, title: '', ended: false, error: '', volume: null, transport: '' };
+  var progress = {};
+  try { progress = JSON.parse(localStorage.getItem('nastv.progress') || '{}') || {}; } catch (e) { progress = {}; }
+  var library = null;
+  var playing = null;
+  var resumeJob = null;
 
   var ICONS = {
     tv: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 20h8M12 17v3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
@@ -119,7 +124,122 @@
   /* ---- file share (read only) ---- */
   function markMode() {
     $('btnFiles').className = mode === 'files' ? 'on' : '';
+    $('btnMovies').className = mode === 'movies' ? 'on' : '';
+    $('btnShows').className = mode === 'shows' ? 'on' : '';
     $('btnServers').className = mode === 'dlna' ? 'on' : '';
+  }
+  function saveProgress() {
+    try { localStorage.setItem('nastv.progress', JSON.stringify(progress)); } catch (e) { /* ignore */ }
+  }
+  function entryFor(source, ref) {
+    return progress[NastvProgress.keyFor(source, ref)] || null;
+  }
+  function legacyPos(source, ref, legacyKey) {
+    var entry = entryFor(source, ref);
+    if (entry) return entry;
+    var old = savedPos(legacyKey);
+    if (!(old > 0)) return null;
+    return { positionSec: old, durationSec: 0, watched: false, title: '', source: source, ref: ref, url: '' };
+  }
+  function remember(source, ref, title, url, pos, dur) {
+    var key = NastvProgress.keyFor(source, ref);
+    var prev = progress[key] || { title: title, source: source, ref: ref, url: '' };
+    prev.title = title || prev.title || '';
+    prev.source = source;
+    prev.ref = ref;
+    prev.url = source === 'dlna' ? (url || prev.url || '') : '';
+    var next = NastvProgress.note(prev, pos, dur, Date.now());
+    next.title = prev.title;
+    next.source = source;
+    next.ref = ref;
+    next.url = prev.url;
+    progress[key] = next;
+    saveProgress();
+    renderContinue();
+  }
+  function recordPlaying(pos, dur) {
+    if (!playing) return;
+    if ((Number(pos) || 0) < 1 && playing.startAt > NastvProgress.CONTINUE_AFTER && Date.now() - playing.startedAt < 8000) return;
+    remember(playing.source, playing.ref, playing.title, playing.url, pos, dur);
+  }
+  function renderContinue() {
+    var rows = NastvProgress.continueWatching(Object.keys(progress).map(function (k) { return progress[k]; }));
+    var row = $('continueRow');
+    row.textContent = '';
+    if (!rows.length) { $('continue').hidden = true; return; }
+    $('continue').hidden = false;
+    rows.forEach(function (entry) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      var name = document.createElement('span');
+      name.textContent = entry.title || 'Video';
+      var sub = document.createElement('small');
+      sub.textContent = NastvProgress.stoppedAt(entry.positionSec);
+      b.appendChild(name);
+      b.appendChild(sub);
+      b.onclick = function () { openResume(entry, function (at) { resumeEntry(entry, at); }); };
+      row.appendChild(b);
+    });
+  }
+  function openResume(entry, play) {
+    resumeJob = { entry: entry, play: play };
+    $('askTitle').textContent = entry.title || 'Continue';
+    $('askStopped').textContent = NastvProgress.stoppedAt(entry.positionSec);
+    $('askResume').textContent = 'Resume (' + NastvProgress.clock(entry.positionSec) + ')';
+    $('askWatched').textContent = entry.watched ? 'Mark unwatched' : 'Mark watched';
+    $('ask').hidden = false;
+  }
+  function closeResume() { $('ask').hidden = true; resumeJob = null; }
+  function consider(source, ref, title, legacyKey, play) {
+    var entry = legacyPos(source, ref, legacyKey);
+    if (entry && (NastvProgress.inProgress(entry) || entry.watched)) {
+      if (!entry.title) entry.title = title;
+      openResume(entry, play);
+      return;
+    }
+    play(entry && !entry.watched ? entry.positionSec : 0);
+  }
+  function splitPath(path) {
+    var slash = String(path || '').lastIndexOf('/');
+    if (slash < 0) return { dir: '', name: path || '' };
+    return { dir: path.slice(0, slash), name: path.slice(slash + 1) };
+  }
+  function findLibraryId(path) {
+    if (!library) return '';
+    var i;
+    var movies = library.movies || [];
+    for (i = 0; i < movies.length; i++) if (movies[i].path === path && movies[i].id) return movies[i].id;
+    var shows = library.shows || [];
+    for (i = 0; i < shows.length; i++) {
+      var seasons = shows[i].seasons || [];
+      for (var s = 0; s < seasons.length; s++) {
+        var eps = seasons[s].episodes || [];
+        for (var e = 0; e < eps.length; e++) if (eps[e].path === path && eps[e].id) return eps[e].id;
+      }
+    }
+    return '';
+  }
+  function resolveFileId(dir, name) {
+    var path = joinRel(dir, name);
+    var known = findLibraryId(path);
+    if (known) return Promise.resolve(known);
+    return api('/api/files?path=' + encodeURIComponent(dir) + '&sort=name&desc=0').then(function (j) {
+      var items = j.items || [];
+      for (var i = 0; i < items.length; i++) if (items[i].name === name && items[i].id) return items[i].id;
+      return '';
+    });
+  }
+  function resumeEntry(entry, startAt) {
+    if (entry.source === 'dlna') {
+      if (!entry.url) { msg('Play that item from the server list again.'); return; }
+      beginDlna({ id: entry.ref, url: entry.url, title: entry.title || '', type: 'video' }, startAt);
+      return;
+    }
+    var parts = splitPath(entry.ref);
+    resolveFileId(parts.dir, parts.name).then(function (id) {
+      if (!id) { msg('That file is not in the share anymore.'); return; }
+      sendFile({ id: id, name: parts.name, dir: parts.dir, info: { title: entry.title || '' } }, startAt);
+    }).catch(function (e) { msg(e.message || 'Could not open the file.'); });
   }
   function markSort() {
     Array.prototype.forEach.call(document.querySelectorAll('#fileSort button'), function (b) {
@@ -251,7 +371,10 @@
             li.classList.add('sel');
             selectedFile = { id: it.id, name: it.name, kind: it.kind, dir: cur.path || '', info: it.info || null };
             msg('');
-            sendFile(selectedFile);
+            var file = selectedFile;
+            var ref = joinRel(file.dir, file.name);
+            var label = file.info && file.info.title ? file.info.title : file.name;
+            consider('files', ref, label, 'files:' + ref, function (at) { sendFile(file, at); });
           } else {
             selectedFile = null;
             msg(fileBlurb(it));
@@ -263,8 +386,113 @@
   }
 
   /* ---- browse ---- */
+  function showLibrary(which) {
+    mode = which;
+    selectedFile = null;
+    $('servers').hidden = true;
+    $('fileSort').hidden = true;
+    $('folderBanner').hidden = true;
+    if (output.kind === 'phone') silenceLocal();
+    markMode();
+    stack = [{ view: which, title: which === 'movies' ? 'Movies' : 'Shows' }];
+    renderPlayer();
+    if (sheetOpen) renderSheet();
+    library = null;
+    msg('Loading...');
+    renderContinue();
+    api('/api/library?refresh=1').then(function (j) {
+      library = j;
+      if (mode === which) renderLibrary();
+    }).catch(function (e) { msg(e.message || 'Could not read the library.'); });
+  }
+  function renderLibrary() {
+    renderContinue();
+    var cur = stack[stack.length - 1] || { view: mode, title: '' };
+    $('crumb').hidden = false;
+    $('fileSort').hidden = true;
+    $('folderBanner').hidden = true;
+    $('servers').hidden = true;
+    $('path').textContent = stack.map(function (s) { return s.title; }).join(' / ');
+    $('btnBack').disabled = stack.length < 2;
+    $('list').textContent = '';
+    if (!library) return;
+    if (!library.configured) {
+      msg(library.error || 'The file share is not configured on this server.');
+      return;
+    }
+    if (cur.view === 'movies') fillMovies(library.movies || []);
+    else if (cur.view === 'shows') fillShows(library.shows || []);
+    else if (cur.view === 'show') fillSeasons((library.shows || [])[cur.show]);
+    else if (cur.view === 'season') {
+      var show = (library.shows || [])[cur.show];
+      fillEpisodes(show && show.seasons ? show.seasons[cur.season] : null);
+    }
+  }
+  function addRow(title, meta, onClick, dir) {
+    var li = document.createElement('li');
+    if (dir) li.className = 'dir';
+    var t = document.createElement('span');
+    t.className = 't';
+    t.textContent = title;
+    li.appendChild(t);
+    if (meta) {
+      var m = document.createElement('span');
+      m.className = 'm';
+      m.textContent = meta;
+      li.appendChild(m);
+    }
+    li.onclick = onClick;
+    $('list').appendChild(li);
+    return li;
+  }
+  function playLibraryItem(item) {
+    var file = {
+      id: item.id,
+      name: splitPath(item.path || item.name).name,
+      dir: splitPath(item.path || item.name).dir,
+      info: { title: item.title || '' },
+    };
+    var ref = item.path || joinRel(file.dir, file.name);
+    consider('files', ref, item.title || file.name, 'files:' + ref, function (at) { sendFile(file, at); });
+  }
+  function fillMovies(movies) {
+    msg(movies.length ? '' : 'No movies in the share.');
+    movies.forEach(function (movie) {
+      var meta = movie.year ? String(movie.year) : '';
+      addRow(movie.title || movie.name, meta, function () { playLibraryItem(movie); }, false);
+    });
+  }
+  function fillShows(shows) {
+    msg(shows.length ? '' : 'No shows in the share.');
+    shows.forEach(function (show, index) {
+      addRow(show.title, '', function () {
+        stack.push({ view: 'show', show: index, title: show.title });
+        renderLibrary();
+      }, true);
+    });
+  }
+  function fillSeasons(show) {
+    var seasons = show && show.seasons ? show.seasons : [];
+    msg(seasons.length ? '' : 'No seasons.');
+    seasons.forEach(function (season, index) {
+      addRow(season.label || ('Season ' + season.season), '', function () {
+        stack.push({ view: 'season', show: stack[stack.length - 1].show, season: index, title: season.label || ('Season ' + season.season) });
+        renderLibrary();
+      }, true);
+    });
+  }
+  function fillEpisodes(season) {
+    var episodes = season && season.episodes ? season.episodes : [];
+    msg(episodes.length ? '' : 'No episodes.');
+    episodes.forEach(function (ep) {
+      var meta = ep.episode != null ? ('E' + pad2(ep.episode)) : '';
+      addRow(ep.title || ep.name, meta, function () { playLibraryItem(ep); }, false);
+    });
+  }
   function load() {
+    renderContinue();
     if (mode === 'files') { loadFiles(); return; }
+    if (mode === 'movies' || mode === 'shows') { renderLibrary(); return; }
     var cur = stack[stack.length - 1];
     $('crumb').hidden = false;
     $('fileSort').hidden = true;
@@ -287,7 +515,8 @@
           li.appendChild(m);
         }
         li.onclick = function () {
-          if (it.type === 'dir') { stack.push({ id: it.id, title: it.title }); load(); } else play(it);
+          if (it.type === 'dir') { stack.push({ id: it.id, title: it.title }); load(); }
+          else consider('dlna', it.id || it.url, it.title || '', it.url, function (at) { play(it, at); });
         };
         ul.appendChild(li);
       });
@@ -315,7 +544,7 @@
     }
     return post('/api/output', { kind: 'tv' });
   }
-  function sendFile(file) {
+  function sendFile(file, startAt) {
     if (!file || !file.id) return;
     if (output.kind === 'phone') {
       msg('This phone will not play the file.');
@@ -326,30 +555,38 @@
       msg('No TV page is connected. Open ' + location.origin + '/tv in the TV browser. This phone will not play the file.');
       return;
     }
-    var key = 'files:' + joinRel(file.dir, file.name);
+    var ref = joinRel(file.dir, file.name);
+    var key = 'files:' + ref;
+    var at = Number(startAt);
+    if (!isFinite(at) || at < 0) at = 0;
+    var title = file.info && file.info.title ? file.info.title : file.name;
     nowUrl = key;
-    status.title = file.info && file.info.title ? file.info.title : file.name;
+    playing = { source: 'files', ref: ref, title: title, url: '', startedAt: Date.now(), startAt: at };
+    status.title = title;
     status.paused = false;
     status.error = '';
-    status.pos = savedPos(key);
+    status.pos = at;
     transportHoldUntil = Date.now() + 1500;
     renderPlayer();
     msg('');
+    var body = NastvProgress.filesLoad({ id: file.id, target: output.kind, startAt: at });
     ensureOutput().then(function () {
-      return post('/api/cmd', { cmd: 'load', source: 'files', id: file.id, target: output.kind, start: savedPos(key) });
+      return post('/api/cmd', body);
     }).then(function (j) {
       if (output.kind === 'tv' && j && j.playerOnline === false) {
         nowUrl = '';
+        playing = null;
         status.title = '';
         renderPlayer();
         msg('The TV page is not open. Open ' + location.origin + '/tv in the TV browser. This phone will not play the file.');
       }
     }).catch(function (e) {
       nowUrl = '';
+      playing = null;
       msg(e.message || 'Could not start playback.');
     });
   }
-  function startLocal(it) {
+  function startLocal(it, at) {
     var v = $('lv');
     v.textContent = '';
     v.src = it.url;
@@ -359,10 +596,16 @@
       tr.src = '/api/sub?u=' + encodeURIComponent(it.sub);
       v.appendChild(tr);
     }
-    var s = savedPos(it.url);
+    var s = at != null ? Number(at) : savedPos(it.url);
+    if (!isFinite(s) || s < 0) s = 0;
+    playing = { source: 'dlna', ref: it.id || it.url, title: it.title || '', url: it.url, startedAt: Date.now(), startAt: s };
     v.onloadedmetadata = function () { if (s) v.currentTime = s; renderFromLocal(); };
     v.onerror = function () { msg('This browser cannot play that file (format or codec).'); $('local').hidden = true; phonePlaying = false; };
-    v.ontimeupdate = function () { storePos(it.url, v.currentTime, v.duration); renderFromLocal(); };
+    v.ontimeupdate = function () {
+      storePos(it.url, v.currentTime, v.duration);
+      recordPlaying(v.currentTime, v.duration);
+      renderFromLocal();
+    };
     v.onplay = renderFromLocal;
     v.onpause = renderFromLocal;
     $('local').hidden = false;
@@ -384,16 +627,22 @@
     renderPlayer();
   }
   // DLNA only. A Files video never reaches this function, and it never uses the phone as the screen.
-  function play(it) {
+  function play(it, startAt) {
     if (mode === 'files' || !it.url) return;
+    beginDlna(it, startAt);
+  }
+  function beginDlna(it, startAt) {
+    if (!it.url) return;
     msg('');
     lastDlna = it;
     nowUrl = it.url;
+    var at = startAt != null ? Number(startAt) : savedPos(it.url);
+    if (!isFinite(at) || at < 0) at = 0;
     if (output.kind === 'phone') {
-      startLocal(it);
+      startLocal(it, at);
       post('/api/output', {
         kind: 'phone', url: it.url, title: it.title || '', sub: it.sub || '',
-        mime: it.mime || '', mediaKind: it.type || 'video', start: savedPos(it.url),
+        mime: it.mime || '', mediaKind: it.type || 'video', start: at,
       }).catch(function () { /* the phone is already playing */ });
       return;
     }
@@ -405,13 +654,14 @@
     status.title = it.title || '';
     status.paused = false;
     status.error = '';
-    status.pos = savedPos(it.url);
+    status.pos = at;
+    playing = { source: 'dlna', ref: it.id || it.url, title: it.title || '', url: it.url, startedAt: Date.now(), startAt: at };
     transportHoldUntil = Date.now() + 1500;
     renderPlayer();
     ensureOutput().then(function () {
       return post('/api/cmd', {
         cmd: 'load', url: it.url, title: it.title || '', sub: it.sub || '', mime: it.mime || '',
-        mediaKind: it.type || 'video', start: savedPos(it.url), target: output.kind,
+        mediaKind: it.type || 'video', start: at, startAt: at, target: output.kind,
       });
     }).catch(function (e) { msg(e.message || 'Could not start playback.'); });
   }
@@ -610,7 +860,12 @@
       renderFromLocal();
       return;
     }
-    if (!status.title && selectedFile && mode === 'files') { sendFile(selectedFile); return; }
+    if (!status.title && selectedFile && mode === 'files') {
+      var again = selectedFile;
+      var againRef = joinRel(again.dir, again.name);
+      consider('files', againRef, again.info && again.info.title ? again.info.title : again.name, 'files:' + againRef, function (at) { sendFile(again, at); });
+      return;
+    }
     status.paused = !status.paused;
     transportHoldUntil = Date.now() + 1500;
     renderPlayer();
@@ -626,6 +881,7 @@
     }
     status = blankStatus();
     nowUrl = '';
+    playing = null;
     transportHoldUntil = Date.now() + 1500;
     renderPlayer();
     post('/api/cmd', { cmd: 'stop' }).catch(function (e) { msg(e.message); });
@@ -667,6 +923,13 @@
       status = d;
       if (d.outputName && output.kind === d.output && d.output === 'dlna') output.name = d.outputName;
       if (nowUrl) storePos(nowUrl, d.pos, d.dur);
+      recordPlaying(d.pos, d.dur);
+      if (d.ended && playing) {
+        var endedKey = NastvProgress.keyFor(playing.source, playing.ref);
+        if (progress[endedKey]) progress[endedKey] = NastvProgress.mark(progress[endedKey], true, Date.now());
+        saveProgress();
+        renderContinue();
+      }
       if (d.ended && nowUrl) { try { localStorage.removeItem('nastv.pos.' + nowUrl); } catch (e) { /* ignore */ } }
       renderPlayer();
     });
@@ -696,6 +959,8 @@
 
   /* ---- wiring ---- */
   $('btnFiles').onclick = showFiles;
+  $('btnMovies').onclick = function () { showLibrary('movies'); };
+  $('btnShows').onclick = function () { showLibrary('shows'); };
   $('btnServers').onclick = function () {
     if (mode !== 'dlna') { showDlna(); return; }
     $('servers').hidden = !$('servers').hidden;
@@ -743,6 +1008,31 @@
   $('sheet').onclick = function (e) { if (e.target === $('sheet')) closeSheet(); };
   $('keys').onclick = function (e) { if (e.target === $('keys')) $('keys').hidden = true; };
   $('btnKeysClose').onclick = function () { $('keys').hidden = true; };
+  $('askResume').onclick = function () {
+    var job = resumeJob;
+    closeResume();
+    if (job) job.play(job.entry.positionSec || 0);
+  };
+  $('askStart').onclick = function () {
+    var job = resumeJob;
+    closeResume();
+    if (job) job.play(0);
+  };
+  $('askWatched').onclick = function () {
+    var job = resumeJob;
+    if (!job) return;
+    var key = NastvProgress.keyFor(job.entry.source, job.entry.ref);
+    var current = progress[key] || job.entry;
+    current.title = current.title || job.entry.title || '';
+    current.source = job.entry.source;
+    current.ref = job.entry.ref;
+    progress[key] = NastvProgress.mark(current, !current.watched, Date.now());
+    saveProgress();
+    renderContinue();
+    closeResume();
+  };
+  $('ask').onclick = function (e) { if (e.target === $('ask')) closeResume(); };
+  $('ask').querySelector('.sheet-card').onclick = function (e) { e.stopPropagation(); };
   $('sheet').querySelector('.sheet-card').onclick = function (e) { e.stopPropagation(); };
 
   document.addEventListener('keydown', function (e) {
@@ -757,6 +1047,7 @@
       return;
     }
     if (e.key === 'Escape') {
+      if (!$('ask').hidden) { closeResume(); e.preventDefault(); return; }
       if (!$('sheet').hidden) { closeSheet(); e.preventDefault(); return; }
       if (!$('keys').hidden) { $('keys').hidden = true; e.preventDefault(); return; }
       stopPlayback();
@@ -772,6 +1063,7 @@
 
   saveCfg();
   markMode();
+  renderContinue();
   renderPlayer();
   connectEvents();
   if (cfg.server) { stack = [{ id: '0', title: cfg.server.name }]; load(); } else { $('servers').hidden = false; scan(); }

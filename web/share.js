@@ -14,6 +14,12 @@ const path = require('path');
 const { Readable } = require('stream');
 const { assertLan } = require('./lan.js');
 const { sealMediaId } = require('./mediaid.js');
+const { parseName, mergeMeta, groupLibrary, isJunk } = require('./parse.js');
+
+const LIBRARY_DEPTH = 8;
+const LIBRARY_DIRS = 400;
+const LIBRARY_VIDEOS = 2000;
+const libraryCache = new Map();
 
 const TEXT_CAP = 256 * 1024;
 const IMAGE_CAP = 8 * 1024 * 1024;
@@ -234,6 +240,18 @@ function infoOrNull(info) {
   return info && Object.keys(info).length ? info : null;
 }
 
+function publicInfo(meta) {
+  if (!meta || meta.junk) return null;
+  const info = {};
+  if (meta.title) info.title = meta.title;
+  if (meta.plot) info.plot = meta.plot;
+  if (meta.show) info.show = meta.show;
+  if (meta.year != null) info.year = meta.year;
+  if (meta.season != null) info.season = meta.season;
+  if (meta.episode != null) info.episode = meta.episode;
+  return infoOrNull(info);
+}
+
 function parseNfo(text) {
   const info = {};
   const title = clip(grabTag(text, 'title'), 300);
@@ -241,8 +259,10 @@ function parseNfo(text) {
   const year = takeNum(grabTag(text, 'year'), 9999);
   const season = takeNum(grabTag(text, 'season'), 9999);
   const episode = takeNum(grabTag(text, 'episode'), 9999);
+  const show = clip(grabTag(text, 'showtitle'), 300);
   if (title) info.title = title;
   if (plot) info.plot = plot;
+  if (show) info.show = show;
   if (year != null && String(year).length === 4) info.year = year;
   if (season != null) info.season = season;
   if (episode != null) info.episode = episode;
@@ -256,6 +276,7 @@ function parseMetaJson(text) {
   const info = {};
   if (typeof o.title === 'string' && o.title.trim()) info.title = clip(o.title, 300);
   if (typeof o.plot === 'string' && o.plot.trim()) info.plot = clip(o.plot, 600);
+  if (typeof o.show === 'string' && o.show.trim()) info.show = clip(o.show, 300);
   const year = takeNum(String(o.year == null ? '' : o.year), 9999);
   const season = takeNum(String(o.season == null ? '' : o.season), 9999);
   const episode = takeNum(String(o.episode == null ? '' : o.episode), 9999);
@@ -519,11 +540,12 @@ async function decorate(entries, readText, rel) {
     return item;
   });
   let info = null;
+  let infoName = '';
   for (const cand of FOLDER_META) {
     const found = lower.get(cand);
     if (!found) continue;
     const parsed = parseSidecar(found, await readText(joinRel(rel, found)).catch(() => ''));
-    if (Object.keys(parsed).length) { info = parsed; break; }
+    if (Object.keys(parsed).length) { info = parsed; infoName = found.toLowerCase(); break; }
   }
   const poster = FOLDER_POSTERS.map((n) => lower.get(n)).find(Boolean) || '';
   await Promise.all(items.map(async (item) => {
@@ -532,9 +554,57 @@ async function decorate(entries, readText, rel) {
     if (!meta) return;
     const parsed = parseSidecar(meta, await readText(joinRel(rel, meta)).catch(() => ''));
     const ready = infoOrNull(parsed);
-    if (ready) item.info = ready;
+    if (ready) {
+      item.sidecar = ready;
+      item.info = ready;
+    }
   }));
-  return { info: infoOrNull(info), poster, items };
+  for (const item of items) {
+    if (item.kind !== 'video') continue;
+    const parsed = parseName(item.name, rel);
+    if (parsed.junk) item.junk = true;
+    const merged = publicInfo(mergeMeta(parsed, item.sidecar || null, ''));
+    if (merged) item.info = merged;
+  }
+  return { info: infoOrNull(info), poster, items, infoName };
+}
+
+async function walkLibrary(folder, conf, rel, inheritedShow, depth, acc) {
+  if (rel && isJunk(rel)) return;
+  if (depth > LIBRARY_DEPTH || acc.dirs >= LIBRARY_DIRS) {
+    acc.truncated = true;
+    return;
+  }
+  acc.dirs += 1;
+  let entries;
+  try {
+    entries = folder ? await listFolder(folder, rel) : await listWebdav(conf, rel);
+  } catch (e) {
+    if (!rel) throw e;
+    return;
+  }
+  const readText = (full) => (folder ? readTextFolder(folder, full) : readTextWebdav(conf, full));
+  const decorated = await decorate(entries, readText, rel);
+  let show = inheritedShow || '';
+  if (decorated.infoName === 'tvshow.nfo' && decorated.info && decorated.info.title) {
+    show = decorated.info.show || decorated.info.title;
+  }
+  for (const item of decorated.items) {
+    if (item.type === 'dir') {
+      if (!isJunk(item.name)) await walkLibrary(folder, conf, joinRel(rel, item.name), show, depth + 1, acc);
+      continue;
+    }
+    if (item.kind !== 'video' || item.junk || isJunk(joinRel(rel, item.name))) continue;
+    if (acc.videos.length >= LIBRARY_VIDEOS) {
+      acc.truncated = true;
+      continue;
+    }
+    const parsed = parseName(item.name, rel);
+    const meta = mergeMeta(parsed, item.sidecar || null, show);
+    if (meta.junk) continue;
+    const full = joinRel(rel, item.name);
+    acc.videos.push({ name: item.name, path: full, id: sealMediaId(full), meta });
+  }
 }
 
 function contentLengthOf(res) {
@@ -685,6 +755,8 @@ function createShare(cfg) {
       const items = sortItems(decorated.items, key, isDesc);
       for (const item of items) {
         if (item.kind === 'video') item.id = sealMediaId(joinRel(safe, item.name));
+        delete item.sidecar;
+        delete item.junk;
       }
       return {
         configured: true,
@@ -739,6 +811,26 @@ function createShare(cfg) {
       const full = joinRel(parentRel, info.subs[n]);
       const text = folder ? await readTextFolder(folder, full) : await readTextWebdav(conf, full);
       return text || '';
+    },
+    async library(opts) {
+      if (conf.invalid) {
+        return { configured: false, movies: [], shows: [], error: 'Share settings could not be read' };
+      }
+      if (!configured) return { configured: false, movies: [], shows: [] };
+      const key = folder ? 'p:' + folder : 'u:' + url;
+      const refresh = !!(opts && opts.refresh);
+      if (!refresh && libraryCache.has(key)) return libraryCache.get(key);
+      const acc = { dirs: 0, videos: [], truncated: false };
+      await walkLibrary(folder, folder ? null : conf, '', '', 0, acc);
+      const grouped = groupLibrary(acc.videos);
+      const body = {
+        configured: true,
+        truncated: acc.truncated,
+        movies: grouped.movies,
+        shows: grouped.shows,
+      };
+      libraryCache.set(key, body);
+      return body;
     },
     async readImage(rel) {
       if (!configured) throw new Error('file share is not configured');

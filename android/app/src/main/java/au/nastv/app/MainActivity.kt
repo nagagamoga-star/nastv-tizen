@@ -29,7 +29,11 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.cast.CastPlayer
+import androidx.media3.cast.SessionAvailabilityListener
 import androidx.media3.exoplayer.ExoPlayer
+import com.google.android.gms.cast.framework.CastButtonFactory
+import com.google.android.gms.cast.framework.CastContext
 import androidx.media3.ui.PlayerView
 import org.json.JSONObject
 import java.util.concurrent.Executors
@@ -68,7 +72,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var posText: TextView
     private lateinit var durText: TextView
 
-    private var player: ExoPlayer? = null
+    private var player: Player? = null // whichever player is active: local ExoPlayer or CastPlayer
+    private var exoPlayer: ExoPlayer? = null
+    private var castPlayer: CastPlayer? = null
+    private var castContext: CastContext? = null
     private var alive = true
     private var mode = "dlna"
     private var fileSort = "name"
@@ -151,7 +158,11 @@ class MainActivity : AppCompatActivity() {
         sse?.close()
         sheet?.dismiss()
         video.player = null
-        player?.release()
+        exoPlayer?.release()
+        exoPlayer = null
+        castPlayer?.setSessionAvailabilityListener(null)
+        castPlayer?.release()
+        castPlayer = null
         player = null
         poll.shutdownNow()
         io.shutdownNow()
@@ -191,6 +202,7 @@ class MainActivity : AppCompatActivity() {
         videoBox = findViewById(R.id.videoBox)
         video = findViewById(R.id.video)
         video.useController = false
+        setupCast()
         nowTitle = findViewById(R.id.nowTitle)
         nowState = findViewById(R.id.nowState)
         nowDot = findViewById(R.id.nowDot)
@@ -1247,7 +1259,15 @@ class MainActivity : AppCompatActivity() {
         volumeHoldUntil = VolumeHold.until(System.currentTimeMillis())
         renderPlayer()
         if (output.kind == "phone") {
-            player?.volume = n / 100f
+            if (castActive()) {
+                try {
+                    castContext?.sessionManager?.currentCastSession?.volume = n / 100.0
+                } catch (_: Exception) {
+                    // the TV did not take the change
+                }
+            } else {
+                player?.volume = n / 100f
+            }
             return
         }
         val base = connectedBase
@@ -1403,7 +1423,28 @@ class MainActivity : AppCompatActivity() {
                 return
             }
         }
+        val cp = castPlayer
+        if (cp != null && castActive()) {
+            val castItem = castMediaItem(entry) ?: return
+            nowKey = url
+            lastDlna = entry
+            val startCastMs = if (startSec != null) (startSec * 1000).toLong() else prefs.getLong(posKey(url), 0L)
+            cp.setMediaItem(castItem, startCastMs)
+            cp.prepare()
+            cp.playWhenReady = true
+            player = cp
+            videoBox.visibility = View.GONE
+            phonePlaying = true
+            now.title = entry.title
+            now.paused = false
+            now.error = ""
+            now.pos = startCastMs / 1000.0
+            show("Casting to " + castName())
+            renderPlayer()
+            return
+        }
         val p = ensurePlayer()
+        player = p
         videoBox.visibility = View.VISIBLE
         val item = MediaItem.Builder().setUri(own?.uri ?: url)
         val sub = entry.sub
@@ -1432,24 +1473,115 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun ensurePlayer(): ExoPlayer {
-        player?.let { return it }
+        exoPlayer?.let { return it }
         val p = ExoPlayer.Builder(this).build()
         video.player = p
+        listen(p)
+        exoPlayer = p
+        return p
+    }
+
+    private fun listen(p: Player) {
         p.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 show("Cannot play this file: " + error.errorCodeName)
                 phonePlaying = false
                 renderPlayer()
             }
+
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (output.kind != "phone") return
+                if (output.kind != "phone" || p !== player) return
                 phonePlaying = isPlaying || p.playbackState == Player.STATE_BUFFERING || p.playbackState == Player.STATE_READY
                 now.paused = !isPlaying
                 renderPlayer()
             }
         })
-        player = p
-        return p
+    }
+
+    /* ---- Google Cast: moves what plays on the phone onto a TV, like VLC's cast button ---- */
+
+    private fun castActive() = castPlayer?.isCastSessionAvailable == true
+
+    private fun setupCast() {
+        val button = findViewById<androidx.mediarouter.app.MediaRouteButton>(R.id.btnCast)
+        try {
+            val ctx = CastContext.getSharedInstance(this)
+            castContext = ctx
+            CastButtonFactory.setUpMediaRouteButton(this, button)
+            val cp = CastPlayer(ctx)
+            listen(cp)
+            cp.setSessionAvailabilityListener(object : SessionAvailabilityListener {
+                override fun onCastSessionAvailable() = ui { moveToCast() }
+                override fun onCastSessionUnavailable() = ui { moveBackToPhone() }
+            })
+            castPlayer = cp
+        } catch (_: Exception) {
+            // no Google Play services on this device: hide the button
+            button.visibility = View.GONE
+        }
+    }
+
+    private fun castName(): String =
+        castContext?.sessionManager?.currentCastSession?.castDevice?.friendlyName ?: "the TV"
+
+    private fun castMediaItem(entry: Entry): MediaItem? {
+        val url = entry.url
+        if (url.startsWith("local://")) {
+            show("Connect the phone to Wi-Fi to cast phone media.")
+            return null
+        }
+        try {
+            Lan.assertLan(url)
+        } catch (e: Exception) {
+            show(e.message ?: "bad url")
+            return null
+        }
+        val mime = entry.mime.ifEmpty { if (entry.kind == "audio") "audio/mpeg" else "video/mp4" }
+        return MediaItem.Builder()
+            .setUri(url)
+            .setMimeType(mime)
+            .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder().setTitle(entry.title).build())
+            .build()
+    }
+
+    /** A Cast session started: hand whatever is playing on the phone over to the TV, at the same position. */
+    private fun moveToCast() {
+        val cp = castPlayer ?: return
+        val entry = lastDlna
+        val from = player
+        if (entry == null || from == null || from === cp || from.mediaItemCount == 0) {
+            show("Connected to " + castName() + ". Pick a file to play on it.")
+            player = cp
+            return
+        }
+        val item = castMediaItem(entry) ?: return
+        val pos = from.currentPosition
+        from.pause()
+        from.clearMediaItems()
+        cp.setMediaItem(item, pos)
+        cp.prepare()
+        cp.playWhenReady = true
+        player = cp
+        videoBox.visibility = View.GONE
+        phonePlaying = true
+        now.title = entry.title
+        now.paused = false
+        now.error = ""
+        now.pos = pos / 1000.0
+        show("Casting to " + castName())
+        renderPlayer()
+    }
+
+    /** The Cast session ended: carry on from the same spot on the phone. */
+    private fun moveBackToPhone() {
+        val cp = castPlayer ?: return
+        if (player !== cp) return
+        val entry = lastDlna
+        val pos = if (cp.mediaItemCount > 0) cp.currentPosition else 0L
+        cp.clearMediaItems()
+        player = exoPlayer
+        show("")
+        if (entry != null && now.title.isNotEmpty() && !now.ended) startLocal(entry, pos / 1000.0)
     }
 
     private fun pullLocal() {

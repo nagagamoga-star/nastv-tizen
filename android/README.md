@@ -31,6 +31,12 @@ Open the app. It scans the network. If the NAS is not found, choose "Enter IP ad
 - *This phone* plays them with ExoPlayer, offline.
 - *A DLNA renderer* or *TV browser (`/tv`)*: the app serves the file from the phone over a small local HTTP server (address `http://<phone IP>:<port>/m/<token>`, tokens are unguessable, private networks only) and the TV pulls it from there. Keep the app open while casting: Android may stop the server if the app is closed or the phone sleeps. Casting needs the phone on the same Wi-Fi as the TV.
 
+## Cast button
+The cast icon beside the title uses Google Cast, the protocol VLC uses. Start something on *This phone*, tap the icon, pick the TV: playback moves to the TV at the same position, and the phone becomes the remote (pause, seek, volume, stop). Phone files and NAS files are both fetched by the TV from their own address, so the phone does not relay NAS video. Disconnecting carries on from the same spot on the phone.
+- The TV must support Google Cast. A Samsung that VLC can cast to almost certainly does, but this app has not been run against it.
+- The Cast default receiver plays MP4 and common formats. [Guessing] MKV, HEVC and DTS audio may fail on it; the app shows the error.
+- Needs Google Play services on the phone. Without them the icon is hidden.
+
 ## Limits
 - DLNA browsing only sees what the NAS DLNA server lists. Files, when the NasTV server is configured, sees the share.
 - Android will play a DLNA item with whatever codecs the device has. ExoPlayer handles MKV and most common formats, but some audio (DTS) depends on the device. A Files item is not played here.

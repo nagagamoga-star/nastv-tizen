@@ -23,9 +23,14 @@ The APK is debug-signed with a key generated on the build machine. Each build ha
 Android Studio: open the `android/` folder. Command line: `./gradlew testDebugUnitTest assembleDebug` with JDK 17 and the Android SDK (platform 34). Output: `app/build/outputs/apk/debug/`.
 
 ## Use
-Open the app. It scans the network. If the NAS is not found, choose "Enter IP address..." and type the NAS IP, with or without `:port` (without a port it tries 9000, 50001 and 8200). **NasTV** asks for the server address when you want Files or the TV browser.
+Open the app. It scans the network. If the NAS is not found, choose "Enter IP address..." and type the NAS IP, with or without `:port` (without a port it tries 9000, 50001 and 8200). **NasTV** connects to the NasTV server for Files and the TV browser. On first launch the app looks for it by itself: the server answers an SSDP search, and if that gets no answer the app asks every address on the phone's /24 network on port 8080. **NasTV**, then **Find automatically**, repeats the search. **Forget** stops the automatic search until you connect again.
+
+**Phone** lists the videos and music stored on the phone, by folder (Android asks for media access the first time).
+- *This phone* plays them with ExoPlayer, offline.
+- *A DLNA renderer* or *TV browser (`/tv`)*: the app serves the file from the phone over a small local HTTP server (address `http://<phone IP>:<port>/m/<token>`, tokens are unguessable, private networks only) and the TV pulls it from there. Keep the app open while casting: Android may stop the server if the app is closed or the phone sleeps. Casting needs the phone on the same Wi-Fi as the TV.
 
 ## Limits
 - DLNA browsing only sees what the NAS DLNA server lists. Files, when the NasTV server is configured, sees the share.
 - Android will play a DLNA item with whatever codecs the device has. ExoPlayer handles MKV and most common formats, but some audio (DTS) depends on the device. A Files item is not played here.
+- Phone media: no subtitles (only `.srt` files that MediaStore does not list), and no casting over mobile data.
 - Not verified on a device yet.

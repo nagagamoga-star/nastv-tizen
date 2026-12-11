@@ -3,7 +3,7 @@
 process.env.NASTV_ALLOW_LOOPBACK = '1';
 const assert = require('assert');
 const http = require('http');
-const { server, parseDidl, srtToVtt } = require('../server.js');
+const { server, parseDidl, srtToVtt, startSsdpResponder, NASTV_ST } = require('../server.js');
 const { runShareTests, runShareHttp } = require('./share.test.js');
 const { runMediaTests } = require('./media.test.js');
 
@@ -141,6 +141,26 @@ function sseReader(url) {
   player.close();
   await ctrl.wait((e) => e.event === 'status' && e.data.online === false);
   ctrl.close();
+
+  // phone-app discovery: /api/hello and the SSDP responder
+  assert.strictEqual((await j('/api/hello')).body.app, 'nastv');
+  {
+    const dgram = require('dgram');
+    const resp = startSsdpResponder(8123, 0);
+    await new Promise((r) => resp.once('listening', r));
+    const ask = (st) => new Promise((resolve) => {
+      const c = dgram.createSocket('udp4');
+      let got = null;
+      c.on('message', (m) => { got = m.toString(); });
+      c.send(Buffer.from('M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: "ssdp:discover"\r\nMX: 1\r\nST: ' + st + '\r\n\r\n'),
+        resp.address().port, '127.0.0.1');
+      setTimeout(() => { c.close(); resolve(got); }, 400);
+    });
+    const hit = await ask(NASTV_ST);
+    assert.ok(hit && /^LOCATION: http:\/\/\d+\.\d+\.\d+\.\d+:8123\/$/m.test(hit), 'ssdp reply: ' + hit);
+    assert.strictEqual(await ask('urn:schemas-upnp-org:device:MediaServer:1'), null);
+    resp.close();
+  }
 
   await runShareHttp(base);
   await runMediaTests(base);

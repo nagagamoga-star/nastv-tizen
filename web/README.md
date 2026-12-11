@@ -2,6 +2,8 @@
 
 Phone as remote. The screen is the TV browser or a DLNA MediaRenderer. One zero-dependency Node server (Node 18 or newer) on any computer that stays on: a Raspberry Pi, the spare laptop, a mini PC.
 
+The server also answers an SSDP search for `urn:nastv:service:web:1` (UDP 1900) and `GET /api/hello`, so the Android app can find it without typing its address. If another program already uses UDP 1900 exclusively, this is skipped and typing the address still works.
+
 Why a server is needed: a web page cannot send the UDP discovery packets, and cannot talk to a DLNA device directly because those devices send no CORS headers. The server does discovery, folder browsing, subtitle conversion, renderer SOAP, and relays remote-control commands to the TV page.
 
 ## Run

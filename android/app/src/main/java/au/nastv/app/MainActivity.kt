@@ -3,6 +3,7 @@ package au.nastv.app
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
@@ -42,6 +43,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var folderLine: TextView
     private lateinit var sortRow: View
     private lateinit var btnFiles: Button
+    private lateinit var btnPhone: Button
     private lateinit var btnServers: Button
     private lateinit var btnNastv: Button
     private lateinit var videoBox: View
@@ -67,6 +69,13 @@ class MainActivity : AppCompatActivity() {
     private var rows: List<Row> = emptyList()
     private var selected = -1
     private var loadSeq = 0
+    private val localItems = java.util.concurrent.ConcurrentHashMap<String, LocalItem>()
+    private val localByToken = java.util.concurrent.ConcurrentHashMap<String, LocalItem>()
+    private val localHttp = LocalHttp { token -> localSource(token) }
+    private val localSecret: String by lazy {
+        prefs.getString("localSecret", null)
+            ?: java.util.UUID.randomUUID().toString().also { prefs.edit().putString("localSecret", it).apply() }
+    }
     private val cmdSeq = AtomicInteger()
 
     @Volatile private var connectedBase: String? = null
@@ -109,6 +118,7 @@ class MainActivity : AppCompatActivity() {
         if (saved != null) openServer(saved)
         scan(showPicker = saved == null)
         connectedBase?.let { connectServer(it, announce = false) }
+        if (connectedBase == null && !prefs.getBoolean("nastvNoAuto", false)) autoFindNastv(silent = true)
     }
 
     override fun onDestroy() {
@@ -122,6 +132,7 @@ class MainActivity : AppCompatActivity() {
         player = null
         poll.shutdownNow()
         io.shutdownNow()
+        localHttp.stop()
         super.onDestroy()
     }
 
@@ -132,6 +143,7 @@ class MainActivity : AppCompatActivity() {
         folderLine = findViewById(R.id.folderLine)
         sortRow = findViewById(R.id.sortRow)
         btnFiles = findViewById(R.id.btnFiles)
+        btnPhone = findViewById(R.id.btnPhone)
         btnServers = findViewById(R.id.btnServers)
         btnNastv = findViewById(R.id.btnNastv)
         videoBox = findViewById(R.id.videoBox)
@@ -152,6 +164,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun wire() {
         btnFiles.setOnClickListener { showFiles() }
+        btnPhone.setOnClickListener { showPhone() }
         btnServers.setOnClickListener {
             if (mode != "dlna") showDlna() else scan(showPicker = true)
         }
@@ -298,10 +311,11 @@ class MainActivity : AppCompatActivity() {
                     show(e.message ?: "bad url")
                     return@setPositiveButton
                 }
+                prefs.edit().remove("nastvNoAuto").apply()
                 connectServer(origin, announce = true)
             }
             .setNeutralButton("Forget") { _, _ -> forgetServer() }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton("Find automatically") { _, _ -> autoFindNastv(silent = false) }
             .show()
     }
 
@@ -331,6 +345,36 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun autoFindNastv(silent: Boolean) {
+        if (!silent) show("Looking for a NasTV server on this Wi-Fi...")
+        io.execute {
+            val found = try {
+                NasTvFinder.find(this)
+            } catch (_: Exception) {
+                emptyList()
+            }
+            ui {
+                when {
+                    found.isEmpty() -> {
+                        if (!silent) show("No NasTV server found. Is it running on this Wi-Fi? Enter its address instead.")
+                    }
+                    found.size == 1 -> {
+                        prefs.edit().remove("nastvNoAuto").apply()
+                        connectServer(found[0], announce = true)
+                    }
+                    else -> AlertDialog.Builder(this)
+                        .setTitle("NasTV servers found")
+                        .setItems(found.toTypedArray()) { _, i ->
+                            prefs.edit().remove("nastvNoAuto").apply()
+                            connectServer(found[i], announce = true)
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                }
+            }
+        }
+    }
+
     private fun forgetServer() {
         sse?.close()
         sse = null
@@ -338,7 +382,7 @@ class MainActivity : AppCompatActivity() {
         tvOnline = false
         serverFound = emptyList()
         renderers = Renderers.dedupe(localFound, serverFound)
-        prefs.edit().remove("nastvUrl").apply()
+        prefs.edit().remove("nastvUrl").putBoolean("nastvNoAuto", true).apply()
         markNastv()
         if (mode == "files") showDlna()
         renderPlayer()
@@ -408,8 +452,107 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun mediaPermissions(): Array<String> =
+        if (Build.VERSION.SDK_INT >= 33) {
+            arrayOf(android.Manifest.permission.READ_MEDIA_VIDEO, android.Manifest.permission.READ_MEDIA_AUDIO)
+        } else {
+            arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+
+    private fun hasMediaAccess() = mediaPermissions().all {
+        checkSelfPermission(it) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != 77) return
+        if (hasMediaAccess()) showPhone() else show("Allow access to videos and music to browse this phone.")
+    }
+
+    private fun showPhone() {
+        if (!hasMediaAccess()) {
+            requestPermissions(mediaPermissions(), 77)
+            return
+        }
+        mode = "phone"
+        selected = -1
+        sortRow.visibility = View.GONE
+        folderLine.visibility = View.GONE
+        markMode()
+        stack.clear()
+        stack.add(Crumb("", "Phone"))
+        renderPlayer()
+        renderSheet()
+        load()
+    }
+
+    private fun localSource(token: String): LocalSource? {
+        val item = localByToken[token] ?: return null
+        val uri = Uri.parse(item.uri)
+        val len = try {
+            contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: return null
+        } catch (_: Exception) {
+            return null
+        }
+        val length = if (len >= 0) len else item.size
+        return LocalSource(length, item.mime) { offset ->
+            val afd = contentResolver.openAssetFileDescriptor(uri, "r") ?: throw java.io.IOException("gone")
+            val input = java.io.FileInputStream(afd.fileDescriptor)
+            input.channel.position(afd.startOffset + offset)
+            object : java.io.FilterInputStream(input) {
+                override fun close() {
+                    try {
+                        super.close()
+                    } finally {
+                        afd.close()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun localEntry(item: LocalItem, ip: String?, port: Int): Entry {
+        val token = LocalHttp.token(localSecret, item.id)
+        localByToken[token] = item
+        localItems[item.id] = item
+        val url = if (ip != null) "http://$ip:$port/m/$token" else "local://$token"
+        return Entry(false, item.id, item.title, url, item.size, null, item.mime, item.kind)
+    }
+
+    private fun loadPhone() {
+        val cur = stack.lastOrNull() ?: return
+        val seq = ++loadSeq
+        crumb.text = stack.joinToString(" / ") { it.title }
+        sortRow.visibility = View.GONE
+        folderLine.visibility = View.GONE
+        show("Loading...")
+        io.execute {
+            try {
+                val groups = LocalMedia.group(LocalMedia.list(this))
+                val ip = LocalIp.find()
+                val port = if (ip != null) localHttp.start() else 0
+                val built: List<Row> = if (cur.key.isEmpty()) {
+                    groups.map { (name, files) -> Row.Dir("$name  (${files.size})", name) }
+                } else {
+                    groups[cur.key].orEmpty().map { Row.Dlna(localEntry(it, ip, port)) }
+                }
+                ui {
+                    if (seq != loadSeq) return@ui
+                    selected = -1
+                    rows = built
+                    (list.adapter as BaseAdapter).notifyDataSetChanged()
+                    show(if (built.isEmpty()) "No videos or music found on this phone." else "")
+                    list.requestFocus()
+                }
+            } catch (e: Exception) {
+                ui { if (seq == loadSeq) show("Could not read phone media: " + (e.message ?: "error")) }
+            }
+        }
+    }
+
     private fun markMode() {
         btnFiles.setTextColor(color(if (mode == "files") R.color.accent else R.color.fg))
+        btnPhone.setTextColor(color(if (mode == "phone") R.color.accent else R.color.fg))
         btnServers.setTextColor(color(if (mode == "dlna") R.color.accent else R.color.fg))
         sortRow.visibility = if (mode == "files") View.VISIBLE else View.GONE
     }
@@ -508,7 +651,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun load() {
-        if (mode == "files") loadFiles() else loadDlna()
+        when (mode) {
+            "files" -> loadFiles()
+            "phone" -> loadPhone()
+            else -> loadDlna()
+        }
     }
 
     private fun loadDlna() {
@@ -611,6 +758,10 @@ class MainActivity : AppCompatActivity() {
             return
         }
         silenceLocal()
+        if (url.startsWith("local://")) {
+            show("Connect the phone to Wi-Fi to cast phone media. Playing on This phone works offline.")
+            return
+        }
         if (output.kind == "tv" && connectedBase != null && !tvOnline) {
             show("No TV page is connected. Open " + connectedBase + "/tv in the TV browser, then tap the file again.")
             return
@@ -1069,15 +1220,18 @@ class MainActivity : AppCompatActivity() {
 
     private fun startLocal(entry: Entry) {
         val url = FilesRemote.localPlaybackUrl("dlna", entry.url) ?: return
-        try {
-            Lan.assertLan(url)
-        } catch (e: Exception) {
-            show(e.message ?: "bad url")
-            return
+        val own = localItems[entry.id]
+        if (own == null) {
+            try {
+                Lan.assertLan(url)
+            } catch (e: Exception) {
+                show(e.message ?: "bad url")
+                return
+            }
         }
         val p = ensurePlayer()
         videoBox.visibility = View.VISIBLE
-        val item = MediaItem.Builder().setUri(url)
+        val item = MediaItem.Builder().setUri(own?.uri ?: url)
         val sub = entry.sub
         if (!sub.isNullOrEmpty() && runCatching { Lan.assertLan(sub) }.isSuccess) {
             item.setSubtitleConfigurations(listOf(

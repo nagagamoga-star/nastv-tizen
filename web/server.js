@@ -651,6 +651,7 @@ function readBody(req) {
 
 async function handleApi(req, res, u) {
   const q = u.searchParams;
+  if (u.pathname === '/api/hello') return json(res, 200, { app: 'nastv', port: PORT });
   if (u.pathname === '/api/discover') return json(res, 200, { servers: await discover() });
   if (u.pathname === '/api/renderers') return json(res, 200, { renderers: await discoverRenderers() });
   if (u.pathname === '/api/probe') {
@@ -873,6 +874,48 @@ function serveStatic(req, res, u) {
   });
 }
 
+/* ---------- let the phone app find this server ---------- */
+
+const NASTV_ST = 'urn:nastv:service:web:1';
+
+function localIpFor(remote) {
+  const m = /^(\d+\.\d+\.\d+)\.\d+$/.exec(remote || '');
+  let first = null;
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const i of list || []) {
+      if (i.family !== 'IPv4' || i.internal) continue;
+      if (!first) first = i.address;
+      if (m && i.address.startsWith(m[1] + '.')) return i.address;
+    }
+  }
+  return first;
+}
+
+function ssdpReply(msg, rinfo, port) {
+  const text = msg.toString();
+  if (!/^M-SEARCH /i.test(text)) return null;
+  const st = (/^st:\s*(.+)$/im.exec(text) || [])[1];
+  if (!st || (st.trim() !== NASTV_ST && st.trim() !== 'ssdp:all')) return null;
+  const ip = localIpFor(rinfo.address) || '127.0.0.1';
+  return Buffer.from(['HTTP/1.1 200 OK', 'CACHE-CONTROL: max-age=120', 'EXT:',
+    'LOCATION: http://' + ip + ':' + port + '/', 'SERVER: NasTV/1.0 UPnP/1.1',
+    'ST: ' + NASTV_ST, 'USN: uuid:nastv-' + ip + '::' + NASTV_ST, '', ''].join('\r\n'));
+}
+
+// Answers SSDP searches for NasTV. Never fatal: if UDP 1900 is taken, discovery by typing still works.
+function startSsdpResponder(httpPort, ssdpPort) {
+  const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+  sock.on('error', () => { try { sock.close(); } catch (e) { /* ignore */ } });
+  sock.on('message', (msg, rinfo) => {
+    const reply = ssdpReply(msg, rinfo, httpPort);
+    if (reply) sock.send(reply, rinfo.port, rinfo.address);
+  });
+  sock.bind(ssdpPort || 1900, () => {
+    try { sock.addMembership('239.255.255.250'); } catch (e) { /* no multicast on this interface */ }
+  });
+  return sock;
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     const u = new URL(req.url, 'http://x');
@@ -890,7 +933,8 @@ if (require.main === module) {
     for (const list of Object.values(os.networkInterfaces())) {
       for (const i of list || []) if (i.family === 'IPv4' && !i.internal) ips.push(i.address);
     }
-    console.log('NasTV web is running (LAN only, no login).');
+    startSsdpResponder(PORT);
+    console.log('NasTV web is running (LAN only, no login). The Android app can find it automatically.');
     for (const ip of ips) {
       console.log('  Phone / controller : http://' + ip + ':' + PORT + '/');
       console.log('  TV browser (player): http://' + ip + ':' + PORT + '/tv');
@@ -900,5 +944,5 @@ if (require.main === module) {
 
 module.exports = {
   server, parseDidl, srtToVtt, assertLan, describe, describeRenderer,
-  parseDescription, browse, ssdpSearchMessage,
+  parseDescription, browse, ssdpSearchMessage, startSsdpResponder, NASTV_ST,
 };

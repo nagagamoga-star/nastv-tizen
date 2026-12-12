@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/bg"
-    android:fitsSystemWindows="true"
     android:orientation="vertical">
 
     <FrameLayout
@@ -12,6 +13,7 @@
         android:layout_weight="1">
 
         <LinearLayout
+            android:id="@+id/browseColumn"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:orientation="vertical"
@@ -34,6 +36,13 @@
                     android:textSize="20sp"
                     android:textStyle="bold" />
 
+                <Button
+                    android:id="@+id/btnNastv"
+                    style="@style/LeanButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="NasTV" />
+
                 <androidx.mediarouter.app.MediaRouteButton
                     android:id="@+id/btnCast"
                     android:layout_width="48dp"
@@ -41,10 +50,30 @@
                     android:contentDescription="Cast to a TV" />
             </LinearLayout>
 
-            <HorizontalScrollView
+            <EditText
+                android:id="@+id/search"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:scrollbars="none">
+                android:background="@drawable/search_bg"
+                android:hint="Search phone, NAS, DLNA"
+                android:imeOptions="actionSearch"
+                android:importantForAutofill="no"
+                android:inputType="text"
+                android:minHeight="44dp"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:singleLine="true"
+                android:textColor="@color/fg"
+                android:textColorHint="@color/muted"
+                android:textSize="15sp" />
+
+            <HorizontalScrollView
+                android:id="@+id/chipScroll"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingTop="6dp"
+                android:scrollbars="none"
+                android:visibility="gone">
 
                 <LinearLayout
                     android:layout_width="wrap_content"
@@ -53,46 +82,67 @@
                     android:orientation="horizontal">
 
                     <Button
-                        android:id="@+id/btnPhone"
-                        style="@style/LeanButton"
+                        android:id="@+id/chipRecent"
+                        style="@style/ChipButton"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Phone" />
+                        android:text="Recent" />
 
                     <Button
-                        android:id="@+id/btnFiles"
-                        style="@style/LeanButton"
+                        android:id="@+id/chipFolders"
+                        style="@style/ChipButton"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Files" />
+                        android:text="Folders" />
 
                     <Button
-                        android:id="@+id/btnMovies"
-                        style="@style/LeanButton"
+                        android:id="@+id/chipAll"
+                        style="@style/ChipButton"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Movies" />
+                        android:text="All" />
 
                     <Button
-                        android:id="@+id/btnShows"
-                        style="@style/LeanButton"
+                        android:id="@+id/chipVideo"
+                        style="@style/ChipButton"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Shows" />
+                        android:text="Video" />
 
                     <Button
-                        android:id="@+id/btnServers"
-                        style="@style/LeanButton"
+                        android:id="@+id/chipAudio"
+                        style="@style/ChipButton"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Servers" />
+                        android:text="Audio" />
 
                     <Button
-                        android:id="@+id/btnNastv"
-                        style="@style/LeanButton"
+                        android:id="@+id/sortName"
+                        style="@style/ChipButton"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="NasTV" />
+                        android:text="Name" />
+
+                    <Button
+                        android:id="@+id/sortDate"
+                        style="@style/ChipButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Date" />
+
+                    <Button
+                        android:id="@+id/sortSize"
+                        style="@style/ChipButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Size" />
+
+                    <Button
+                        android:id="@+id/chipDuration"
+                        style="@style/ChipButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Duration" />
                 </LinearLayout>
             </HorizontalScrollView>
 
@@ -105,39 +155,6 @@
                 android:singleLine="true"
                 android:textColor="@color/muted"
                 android:textSize="14sp" />
-
-            <LinearLayout
-                android:id="@+id/sortRow"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:paddingTop="4dp"
-                android:visibility="gone">
-
-                <Button
-                    android:id="@+id/sortName"
-                    style="@style/LeanButton"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Name" />
-
-                <Button
-                    android:id="@+id/sortDate"
-                    style="@style/LeanButton"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Date" />
-
-                <Button
-                    android:id="@+id/sortSize"
-                    style="@style/LeanButton"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Size" />
-            </LinearLayout>
 
             <TextView
                 android:id="@+id/folderLine"
@@ -211,14 +228,14 @@
                     android:visibility="gone" />
             </LinearLayout>
 
-            <ListView
+            <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/list"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
                 android:layout_weight="1"
-                android:divider="@color/div"
-                android:dividerHeight="1dp"
-                android:listSelector="@drawable/sel" />
+                android:clipToPadding="false"
+                android:paddingBottom="8dp"
+                app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager" />
         </LinearLayout>
 
         <FrameLayout
@@ -245,5 +262,105 @@
         </FrameLayout>
     </FrameLayout>
 
-    <include layout="@layout/player_bar" />
+    <LinearLayout
+        android:id="@+id/selectBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/bar"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="8dp"
+        android:paddingEnd="8dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/selectCount"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:textColor="@color/fg"
+            android:textSize="14sp" />
+
+        <Button
+            android:id="@+id/btnShare"
+            style="@style/LeanButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Share" />
+
+        <Button
+            android:id="@+id/btnCastSel"
+            style="@style/LeanButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Cast" />
+
+        <Button
+            android:id="@+id/btnDelete"
+            style="@style/LeanButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Delete" />
+
+        <Button
+            android:id="@+id/btnClearSelect"
+            style="@style/LeanButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Clear" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/navBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/bar"
+        android:orientation="horizontal"
+        android:paddingTop="2dp"
+        android:paddingBottom="2dp">
+
+        <Button
+            android:id="@+id/navPhone"
+            style="@style/NavButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Phone" />
+
+        <Button
+            android:id="@+id/navFiles"
+            style="@style/NavButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Files" />
+
+        <Button
+            android:id="@+id/navMovies"
+            style="@style/NavButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Movies" />
+
+        <Button
+            android:id="@+id/navShows"
+            style="@style/NavButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Shows" />
+
+        <Button
+            android:id="@+id/navServers"
+            style="@style/NavButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Servers" />
+    </LinearLayout>
+
+    <include
+        android:id="@+id/playerBar"
+        layout="@layout/player_bar" />
 </LinearLayout>

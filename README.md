@@ -5,7 +5,7 @@ Browse a home NAS and play its video and audio, with one small app per platform.
 | Folder | What it is | Plays on | Status |
 |---|---|---|---|
 | [`web/`](web) | Node server, phone page, TV page, a read-only file explorer, Files playback, and DLNA renderer casting | The TV browser or a DLNA MediaRenderer plays. The phone is the remote. DLNA can still play on the phone. | Server, relay, file explorer, Files streaming, and a mock renderer tested without a real NAS or TV. Not tried on a real TV or a home NAS. |
-| [`android/`](android) | Native Android app (phone, tablet, Android TV, Google TV). DLNA browse, Play on, a Google Cast button, and a remote for the NasTV server | This phone plays DLNA. A DLNA renderer or the TV browser plays when chosen. Files stay on the server. | Unit tests and a debug APK from GitHub Actions. Not run on a device yet. |
+| [`android/`](android) | Native Android app (phone, tablet, Android TV, Google TV). DLNA browse, Play on, phone media, a Google Cast button, and a remote for the NasTV server | This phone plays DLNA and its own files. A DLNA renderer or the TV browser plays when chosen. Files stay on the server. | Unit tests and a debug APK from GitHub Actions. Not run on a device yet. |
 | [`tizen/`](tizen) | Samsung Tizen TV app (sideload) | The Samsung TV, with the TV remote | Logic tested against a mock NAS. Not run on a TV yet. |
 
 ## What it does
@@ -14,7 +14,7 @@ Browse a home NAS and play its video and audio, with one small app per platform.
 - **Browses two ways.** DLNA lists what the NAS media server shows. **Files** (web server, shown in the Android app too) reads the share itself, read-only, so `.mkv`, subtitles and artwork that DLNA hides still appear. Folders sort by name (episode 2 before 10), date or size.
 - **Movies and Shows.** The same share, grouped from filenames, with titles, posters and episode details taken from `.nfo` or `.json` files and images already in the folder. Nothing is looked up online.
 - **Plays on the screen you pick.** **Play on** offers the TV browser (`/tv`), a DLNA renderer, or this phone. The Android app also has a Google Cast button. For NAS files the TV fetches the video straight from the NAS and the phone only sends commands. The Samsung app plays on the TV itself.
-- **Phone media.** The Android app lists videos and music stored on the phone and can send them to a renderer or the TV page.
+- **Phone media.** The Android app lists videos and music stored on the phone (recent, folders, or all), can search them with the NAS library and DLNA rows, and can send them to a renderer or the TV page. NAS files still never play on the phone.
 - **Resume.** Position is kept per file, with **Continue watching**. In the Android app only a part-watched video asks Resume or Start over.
 - **Subtitles.** An `.srt` beside a video is matched by filename and loaded on the phone, converted for the TV page, or passed to a renderer.
 - **Remote controls.** Play, pause, seek, volume and stop from the phone, a notification on Android while casting, keyboard shortcuts and a small CLI on the web server.

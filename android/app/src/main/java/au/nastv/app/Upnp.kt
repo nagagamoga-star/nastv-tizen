@@ -8,10 +8,7 @@ import org.xml.sax.InputSource
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.StringReader
-import java.net.DatagramPacket
 import java.net.HttpURLConnection
-import java.net.InetAddress
-import java.net.SocketTimeoutException
 import java.net.URL
 import javax.xml.parsers.DocumentBuilderFactory
 
@@ -84,52 +81,14 @@ object Upnp {
      */
     fun discover(ctx: Context, listenMs: Int = 2000, stop: () -> Boolean = { false }): Scan {
         val locations = LinkedHashSet<String>()
-        LanSockets.withMulticast(ctx) { network ->
-            if (stop()) return@withMulticast
-            val sock = try {
-                LanSockets.datagram(network)
-            } catch (_: Exception) {
-                return@withMulticast
-            }
-            try {
-                sock.soTimeout = 250
-                val messages = listOf(
-                    UpnpXml.ssdpSearchMessage(UpnpXml.MEDIA_SERVER).toByteArray(),
-                    UpnpXml.ssdpSearchMessage(UpnpXml.MEDIA_RENDERER).toByteArray(),
-                )
-                val group = InetAddress.getByName("239.255.255.250")
-                val re = Regex("(?im)^location:\\s*(.+)$")
-                val buf = ByteArray(2048)
-                val end = System.currentTimeMillis() + listenMs
-                var lastSend = 0L
-                while (System.currentTimeMillis() < end && !stop()) {
-                    val now = System.currentTimeMillis()
-                    if (now - lastSend > 700) {
-                        for (msg in messages) {
-                            try {
-                                sock.send(DatagramPacket(msg, msg.size, group, 1900))
-                            } catch (_: Exception) {
-                                // network may be down; keep listening until timeout
-                            }
-                        }
-                        lastSend = now
-                    }
-                    try {
-                        val p = DatagramPacket(buf, buf.size)
-                        sock.receive(p)
-                        re.find(String(p.data, 0, p.length))?.let { locations.add(it.groupValues[1].trim()) }
-                    } catch (_: SocketTimeoutException) {
-                        // loop again
-                    }
-                }
-            } finally {
-                try {
-                    sock.close()
-                } catch (_: Exception) {
-                    // already closed
-                }
-            }
-        }
+        LanSockets.ssdpSearch(
+            ctx,
+            listOf(
+                UpnpXml.ssdpSearchMessage(UpnpXml.MEDIA_SERVER).toByteArray(),
+                UpnpXml.ssdpSearchMessage(UpnpXml.MEDIA_RENDERER).toByteArray(),
+            ),
+            listenMs, soTimeoutMs = 250, resendMs = 700, stop = stop,
+        ) { locations.add(it); false }
         val servers = LinkedHashMap<String, Server>()
         val renderers = LinkedHashMap<String, Renderer>()
         for (loc in locations) {

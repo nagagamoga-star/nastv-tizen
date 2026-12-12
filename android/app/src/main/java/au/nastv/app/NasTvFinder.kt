@@ -1,10 +1,7 @@
 package au.nastv.app
 
 import android.content.Context
-import java.net.DatagramPacket
 import java.net.HttpURLConnection
-import java.net.InetAddress
-import java.net.SocketTimeoutException
 import java.net.URL
 
 /**
@@ -51,55 +48,18 @@ object NasTvFinder {
     }
 
     private fun ssdp(ctx: Context, stop: () -> Boolean, listenMs: Int = 1600): List<String> {
-        return LanSockets.withMulticast(ctx) { network ->
-            if (stop()) return@withMulticast emptyList()
-            val found = LinkedHashSet<String>()
-            val sock = try {
-                LanSockets.datagram(network)
-            } catch (_: Exception) {
-                return@withMulticast emptyList()
-            }
-            try {
-                sock.soTimeout = 200
-                val msg = UpnpXml.ssdpSearchMessage(ST).toByteArray()
-                val group = InetAddress.getByName("239.255.255.250")
-                val re = Regex("(?im)^location:\\s*(.+)$")
-                val buf = ByteArray(2048)
-                val end = System.currentTimeMillis() + listenMs
-                var lastSend = 0L
-                while (System.currentTimeMillis() < end && !stop()) {
-                    val now = System.currentTimeMillis()
-                    if (now - lastSend > 400) {
-                        try {
-                            sock.send(DatagramPacket(msg, msg.size, group, 1900))
-                        } catch (_: Exception) {
-                            // network may be down
-                        }
-                        lastSend = now
-                    }
-                    try {
-                        val p = DatagramPacket(buf, buf.size)
-                        sock.receive(p)
-                        val location = re.find(String(p.data, 0, p.length))?.groupValues?.get(1)?.trim() ?: continue
-                        val origin = originFromLocation(location) ?: continue
-                        if (origin in found) continue
-                        if (probe(origin, DiscoveryPolicy.HELLO_MS, DiscoveryPolicy.HELLO_MS)) {
-                            found.add(origin)
-                            return@withMulticast found.toList()
-                        }
-                    } catch (_: SocketTimeoutException) {
-                        // loop again
-                    }
-                }
-            } finally {
-                try {
-                    sock.close()
-                } catch (_: Exception) {
-                    // already closed
-                }
-            }
-            found.toList()
+        val found = LinkedHashSet<String>()
+        LanSockets.ssdpSearch(
+            ctx, listOf(UpnpXml.ssdpSearchMessage(ST).toByteArray()),
+            listenMs, soTimeoutMs = 200, resendMs = 400, stop = stop,
+        ) { location ->
+            val origin = originFromLocation(location)
+            if (origin == null || origin in found) return@ssdpSearch false
+            val hit = probe(origin, DiscoveryPolicy.HELLO_MS, DiscoveryPolicy.HELLO_MS)
+            if (hit) found.add(origin)
+            hit
         }
+        return found.toList()
     }
 
     fun probe(base: String, connectMs: Int = DiscoveryPolicy.HELLO_MS, readMs: Int = 700): Boolean = try {

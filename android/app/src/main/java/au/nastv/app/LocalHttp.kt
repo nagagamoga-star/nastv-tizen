@@ -43,7 +43,21 @@ object RangeHeader {
  * Only GET and HEAD of /m/<token>. A token is unguessable and only exists for files the user listed.
  * Peers outside private networks are dropped.
  */
-class LocalHttp(private val lookup: (String) -> LocalSource?) {
+class LocalHttp(
+    private val origins: (String) -> Origin?,
+    private val openPhone: (Origin.Phone) -> LocalSource?,
+) {
+    /**
+     * Serves whatever [lookup] returns. A null lookup is a 404.
+     * Prefer the origin constructor: a Files id cannot pass [OriginGate.serve].
+     */
+    constructor(lookup: (String) -> LocalSource?) : this(
+        origins = { token ->
+            val src = lookup(token)
+            if (src != null) Origin.Phone("local:$token") else null
+        },
+        openPhone = { phone -> lookup(phone.id.removePrefix("local:")) },
+    )
     private var server: ServerSocket? = null
     private val pool = Executors.newCachedThreadPool()
 
@@ -86,16 +100,7 @@ class LocalHttp(private val lookup: (String) -> LocalSource?) {
 
     private fun isLan(a: InetAddress) = a.isLoopbackAddress || a.isSiteLocalAddress || a.isLinkLocalAddress
 
-    private fun readHead(input: InputStream): String? {
-        val sb = StringBuilder()
-        while (sb.length < 8192) {
-            val c = input.read()
-            if (c < 0) return null
-            sb.append(c.toChar())
-            if (sb.length >= 4 && sb.endsWith("\r\n\r\n")) return sb.toString()
-        }
-        return null
-    }
+    private fun readHead(input: InputStream): String? = HttpHead.read(input)
 
     private fun plain(out: java.io.OutputStream, code: Int, text: String, extra: String = "") {
         val head = "HTTP/1.1 $code $text\r\n$extra" + "Content-Length: 0\r\nConnection: close\r\n\r\n"
@@ -117,7 +122,8 @@ class LocalHttp(private val lookup: (String) -> LocalSource?) {
                 if (method != "GET" && method != "HEAD") return plain(out, 405, "Method Not Allowed")
                 val path = parts[1].substringBefore('?')
                 if (!path.startsWith("/m/")) return plain(out, 404, "Not Found")
-                val src = lookup(path.removePrefix("/m/")) ?: return plain(out, 404, "Not Found")
+                val token = path.removePrefix("/m/")
+                val src = OriginGate.serve(origins(token), openPhone) ?: return plain(out, 404, "Not Found")
                 val rangeHeader = lines.firstOrNull { it.startsWith("range:", ignoreCase = true) }
                     ?.substringAfter(":")?.trim()
                 val range = RangeHeader.parse(rangeHeader, src.length)

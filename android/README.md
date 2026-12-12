@@ -22,12 +22,16 @@ Download `NasTV-android-debug.apk` from the android-latest pre-release on the Re
 Every build is signed with the fixed key `nastv-sideload.keystore` in this folder, and its version code rises with each build, so a new APK installs over an older one and keeps your settings. The key is public on purpose (anyone could build an APK that updates yours), which is acceptable for sideloading and not for a store. Builds made before this change used a different key: uninstall that one once, then updates work.
 
 ## Build yourself
-Android Studio: open the `android/` folder. Command line: `./gradlew testDebugUnitTest assembleDebug` with JDK 17 and the Android SDK (platform 34). Output: `app/build/outputs/apk/debug/`.
+Android Studio: open the `android/` folder. Command line: `./gradlew testDebugUnitTest assembleDebug` with JDK 17 and the Android SDK (platform 34). Output: `app/build/outputs/apk/debug/`. Release builds are shrunk with R8 (`isMinifyEnabled` and `isShrinkResources`). Debug builds stay unminified so the tests stay fast.
 
 ## Use
-Open the app. It scans the network. If the NAS is not found, choose "Enter IP address..." and type the NAS IP, with or without `:port` (without a port it tries 9000, 50001 and 8200). **NasTV** connects to the NasTV server for Files and the TV browser. On first launch the app looks for it by itself: the server answers an SSDP search, and if that gets no answer the app asks every address on the phone's /24 network on port 8080. **NasTV**, then **Find automatically**, repeats the search. **Forget** stops the automatic search until you connect again.
+Open the app. The last NasTV server and the last DLNA renderers appear at once, dimmed as "last seen", and a scan in the background confirms the ones that are still there. A Wi-Fi change starts that scan again. Discovery stays on the Wi-Fi network, and the multicast lock is held only while the phone is on Wi-Fi.
 
-**Phone** lists the videos and music stored on the phone, by folder (Android asks for media access the first time).
+If the NAS is not found, choose "Enter IP address..." and type the NAS IP, with or without `:port` (without a port it tries 9000, 50001 and 8200). **NasTV** connects to the NasTV server for Files and the TV browser. The app checks a remembered address with `/api/hello` (about 350 ms) at the same time as an SSDP search, and it uses whichever answers first. It asks the rest of the phone's /24 on port 8080 only when that search finds nothing, and it stops at the first host that answers. **NasTV**, then **Find automatically**, repeats the search. **Forget** stops the automatic search until you connect again.
+
+The search box matches phone files, the cached NAS library and folders, and DLNA rows already loaded. Results fill in as each of those is ready.
+
+**Phone** lists the videos and music stored on the phone (Android asks for media access the first time). **Recent** is the 50 newest files, **Folders** groups them, and **All** is the flat list. Sort by name, date, size, or duration, and show video, audio, or both. The list is kept in memory and re-read only after MediaStore actually changes. Video rows load a thumbnail. Long-press to select, then Share, Cast to the DLNA renderer chosen in **Play on**, or Delete. Delete uses Android's own confirm dialog (Android 11 or newer) and never applies to NAS files.
 - *This phone* plays them with ExoPlayer, offline.
 - *A DLNA renderer* or *TV browser (`/tv`)*: the app serves the file from the phone over a small local HTTP server (address `http://<phone IP>:<port>/m/<token>`, tokens are unguessable, private networks only) and the TV pulls it from there. Keep the app open while casting: Android may stop the server if the app is closed or the phone sleeps. Casting needs the phone on the same Wi-Fi as the TV.
 

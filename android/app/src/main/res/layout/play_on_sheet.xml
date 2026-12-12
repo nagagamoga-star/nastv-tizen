@@ -37,10 +37,9 @@
         android:textColor="@color/muted"
         android:textSize="13sp" />
 
-    <ListView
+    <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/outList"
         android:layout_width="match_parent"
         android:layout_height="320dp"
-        android:divider="@android:color/transparent"
-        android:dividerHeight="4dp" />
+        android:overScrollMode="ifContentScrolls" />
 </LinearLayout>

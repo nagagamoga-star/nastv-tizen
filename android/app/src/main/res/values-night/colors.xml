@@ -12,4 +12,6 @@
     <color name="line">#1AE8EDF4</color>
     <color name="bar">#171D27</color>
     <color name="elev">#171D27</color>
+    <color name="chip">#1AE8EDF4</color>
+    <color name="chip_on">#333EE0C5</color>
 </resources>

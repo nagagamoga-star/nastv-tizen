@@ -14,6 +14,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import org.json.JSONObject
@@ -44,6 +45,11 @@ internal class PlayerBarController(private val a: MainActivity) {
         bar.btnFwd30.setOnClickListener { seekBy(30.0) }
         bar.btnPlay.setOnClickListener { togglePlay() }
         bar.btnStop.setOnClickListener { stopPlayback() }
+        bar.btnPrev.setOnClickListener { step(-1) }
+        bar.btnNext.setOnClickListener { step(1) }
+        bar.btnMute.setOnClickListener { toggleMute() }
+        bar.btnSpeed.setOnClickListener { cycleSpeed() }
+        bar.btnAudio.setOnClickListener { pickAudioTrack() }
         a.binding.btnCloseVideo.setOnClickListener { closeVideo() }
         bar.seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
@@ -315,6 +321,100 @@ internal class PlayerBarController(private val a: MainActivity) {
             }
         }
         return o.toString()
+    }
+
+    private var mutedFrom: Int? = null
+
+    private fun caps(): RemoteCaps = RemoteCaps.forOutput(
+        a.output.kind, a.outputs.castActive(), a.output.rc.isNotEmpty(),
+    )
+
+    private var navRows: List<Row>? = null
+    private var navRef: PlayingRef? = null
+    private var navPrev: Row? = null
+    private var navNext: Row? = null
+
+    /** Looked up again only when the folder or the playing item changes, because render() runs every tick. */
+    private fun neighbourRow(delta: Int): Row? {
+        val ref = a.playingRef ?: return null
+        if (a.rows !== navRows || ref !== navRef) {
+            navRows = a.rows
+            navRef = ref
+            navPrev = PlaylistNav.neighbour(a.rows, ref.source, ref.id, -1)
+            navNext = PlaylistNav.neighbour(a.rows, ref.source, ref.id, 1)
+        }
+        return if (delta < 0) navPrev else navNext
+    }
+
+    private fun step(delta: Int) {
+        val row = neighbourRow(delta)
+        if (row == null) {
+            a.show(if (delta > 0) "No next item in this folder." else "No previous item in this folder.")
+            return
+        }
+        when (row) {
+            is Row.Dlna -> play(row.entry)
+            is Row.File -> considerFile(row)
+            is Row.Dir -> Unit
+        }
+    }
+
+    private fun toggleMute() {
+        val r = MuteToggle.toggle(a.now.volume, mutedFrom)
+        mutedFrom = r.saved
+        commitVolume(r.level)
+    }
+
+    private fun cycleSpeed() {
+        val p = active ?: return
+        if (!caps().speed) return
+        p.setPlaybackSpeed(SpeedSteps.next(p.playbackParameters.speed))
+        render()
+    }
+
+    private fun pickAudioTrack() {
+        val p = active ?: return
+        if (!caps().audioTrack) return
+        val groups = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO && it.isSupported }
+        if (groups.size < 2) {
+            a.show(if (groups.isEmpty()) "No audio track to choose." else "This file has only one audio track.")
+            return
+        }
+        val names = groups.mapIndexed { i, g ->
+            val f = g.getTrackFormat(0)
+            TrackLabel.of(f.language, f.label, f.channelCount, i)
+        }.toTypedArray()
+        val current = groups.indexOfFirst { it.isSelected }.coerceAtLeast(0)
+        AlertDialog.Builder(a)
+            .setTitle("Audio track")
+            .setSingleChoiceItems(names, current) { dialog, which ->
+                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                    .setOverrideForType(TrackSelectionOverride(groups[which].mediaTrackGroup, 0))
+                    .build()
+                dialog.dismiss()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun applyCaps() {
+        val c = caps()
+        val hasItem = a.now.title.isNotEmpty()
+        fun gate(v: View, on: Boolean) {
+            v.isEnabled = on
+            v.alpha = if (on) 1f else 0.35f
+        }
+        gate(bar.btnPrev, hasItem && neighbourRow(-1) != null)
+        gate(bar.btnNext, hasItem && neighbourRow(1) != null)
+        gate(bar.btnBack10, hasItem && c.seek)
+        gate(bar.btnFwd30, hasItem && c.seek)
+        gate(bar.seek, hasItem && c.seek)
+        gate(bar.volume, c.volume)
+        gate(bar.btnMute, c.volume && c.mute)
+        gate(bar.btnSpeed, hasItem && c.speed)
+        gate(bar.btnAudio, hasItem && c.audioTrack)
+        bar.btnMute.text = if (a.now.volume == 0) "Unmute" else "Mute"
+        bar.btnSpeed.text = SpeedSteps.label(if (c.speed) (active?.playbackParameters?.speed ?: 1f) else 1f)
     }
 
     fun togglePlay() {
@@ -727,6 +827,7 @@ internal class PlayerBarController(private val a: MainActivity) {
         if (VolumeHold.showPolled(System.currentTimeMillis(), a.volumeHoldUntil, a.volumeDragging)) {
             bar.volume.progress = a.now.volume ?: 50
         }
+        applyCaps()
         syncCastNotice()
     }
 
